@@ -73,7 +73,11 @@ export function createBridgeApi(config: {
       json = { error: text };
     }
     if (!res.ok) {
-      const msg = String(json['error'] ?? `Bridge HTTP ${res.status}`);
+      const msg = String(
+        (res.status >= 500
+          ? (json['message'] ?? json['error'])
+          : (json['error'] ?? json['message'])) ?? `Bridge HTTP ${res.status}`,
+      );
       throw new Error(res.status === 401 ? `Pairing failed: ${msg}` : msg);
     }
     return json as T;

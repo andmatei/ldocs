@@ -50,4 +50,22 @@ describe('createBridgeApi', () => {
     const api = createBridgeApi({ baseUrl: 'http://127.0.0.1:43120', token: 'bad', fetchImpl });
     await expect(api.listIdentities()).rejects.toThrow(/pairing token/i);
   });
+
+  it('surfaces Fastify 500 message (e.g. expired gcloud ADC) instead of generic Internal Server Error', async () => {
+    const fetchImpl: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          statusCode: 500,
+          error: 'Internal Server Error',
+          message:
+            'Google ADC token unavailable. Run: gcloud auth login --update-adc --enable-gdrive-access',
+        }),
+        { status: 500 },
+      );
+
+    const api = createBridgeApi({ baseUrl: 'http://127.0.0.1:43120', token: 'ok', fetchImpl });
+    await expect(api.openDoc('https://docs.google.com/document/d/abc/edit')).rejects.toThrow(
+      /gcloud auth login/,
+    );
+  });
 });
