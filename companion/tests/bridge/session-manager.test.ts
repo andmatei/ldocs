@@ -69,7 +69,13 @@ describe('SessionManager', () => {
 
     // Small edit (1 of 5 paragraphs = 20% <= 30%): reuses session + injects diff only.
     now += 60_000;
-    const m2 = makeModel('r2', ['P1 alpha', 'P2 beta edited', 'P3 gamma', 'P4 delta', 'P5 epsilon']);
+    const m2 = makeModel('r2', [
+      'P1 alpha',
+      'P2 beta edited',
+      'P3 gamma',
+      'P4 delta',
+      'P5 epsilon',
+    ]);
     await manager.runTurn(m2, identity, 'Check again');
     expect(calls[1]!.sessionId).toBe(firstSessionId);
     expect(calls[1]!.prompt).toContain('P2 beta edited');

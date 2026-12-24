@@ -19,8 +19,14 @@ export interface McpBridgeClient {
     }>;
     openCommentCount: number;
   }>;
-  readSection(docId: string, sectionId: string): Promise<{ sectionId: string; heading: string; text: string }>;
-  searchDoc(docId: string, query: string): Promise<Array<{ pid: string; tabId: string; sectionId: string; snippet: string }>>;
+  readSection(
+    docId: string,
+    sectionId: string,
+  ): Promise<{ sectionId: string; heading: string; text: string }>;
+  searchDoc(
+    docId: string,
+    query: string,
+  ): Promise<Array<{ pid: string; tabId: string; sectionId: string; snippet: string }>>;
   stageProposal(
     docId: string,
     input: {
@@ -78,7 +84,8 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'doc_search',
-    description: 'Search a Google Doc by case-insensitive substring and return matching paragraph IDs and snippets.',
+    description:
+      'Search a Google Doc by case-insensitive substring and return matching paragraph IDs and snippets.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -90,7 +97,8 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'doc_stage_proposal',
-    description: 'Stage a private comment or tracked suggestion in the ldocs Companion side panel for human review.',
+    description:
+      'Stage a private comment or tracked suggestion in the ldocs Companion side panel for human review.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -100,7 +108,10 @@ const TOOL_DEFINITIONS = [
         contextBefore: { type: 'string' },
         contextAfter: { type: 'string' },
         body: { type: 'string', description: 'Comment text or rationale' },
-        replace: { type: 'string', description: 'Replacement text (required when kind is suggestion)' },
+        replace: {
+          type: 'string',
+          description: 'Replacement text (required when kind is suggestion)',
+        },
       },
       required: ['docId', 'kind', 'quote', 'body'],
     },
@@ -113,7 +124,10 @@ export function buildDocsMcpServer(client: McpBridgeClient, opts: DocsMcpOptions
     { capabilities: { tools: {} } },
   );
 
-  const callTool = async (name: string, args: Record<string, unknown> = {}): Promise<ToolResult> => {
+  const callTool = async (
+    name: string,
+    args: Record<string, unknown> = {},
+  ): Promise<ToolResult> => {
     try {
       switch (name) {
         case 'doc_list_open': {
@@ -125,11 +139,17 @@ export function buildDocsMcpServer(client: McpBridgeClient, opts: DocsMcpOptions
           return { content: [{ type: 'text', text: JSON.stringify(outline, null, 2) }] };
         }
         case 'doc_read_section': {
-          const sec = await client.readSection(String(args['docId'] ?? ''), String(args['sectionId'] ?? ''));
+          const sec = await client.readSection(
+            String(args['docId'] ?? ''),
+            String(args['sectionId'] ?? ''),
+          );
           return { content: [{ type: 'text', text: JSON.stringify(sec, null, 2) }] };
         }
         case 'doc_search': {
-          const hits = await client.searchDoc(String(args['docId'] ?? ''), String(args['query'] ?? ''));
+          const hits = await client.searchDoc(
+            String(args['docId'] ?? ''),
+            String(args['query'] ?? ''),
+          );
           return { content: [{ type: 'text', text: JSON.stringify(hits, null, 2) }] };
         }
         case 'doc_stage_proposal': {
@@ -144,8 +164,10 @@ export function buildDocsMcpServer(client: McpBridgeClient, opts: DocsMcpOptions
             mode: opts.mode,
             kind,
             quote: String(args['quote'] ?? ''),
-            contextBefore: typeof args['contextBefore'] === 'string' ? args['contextBefore'] : undefined,
-            contextAfter: typeof args['contextAfter'] === 'string' ? args['contextAfter'] : undefined,
+            contextBefore:
+              typeof args['contextBefore'] === 'string' ? args['contextBefore'] : undefined,
+            contextAfter:
+              typeof args['contextAfter'] === 'string' ? args['contextAfter'] : undefined,
             body: String(args['body'] ?? ''),
             replace: typeof args['replace'] === 'string' ? args['replace'] : undefined,
           });
@@ -164,7 +186,10 @@ export function buildDocsMcpServer(client: McpBridgeClient, opts: DocsMcpOptions
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOL_DEFINITIONS }));
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
-    const res = await callTool(req.params.name, (req.params.arguments ?? {}) as Record<string, unknown>);
+    const res = await callTool(
+      req.params.name,
+      (req.params.arguments ?? {}) as Record<string, unknown>,
+    );
     return res;
   });
 

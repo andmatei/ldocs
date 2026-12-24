@@ -14,10 +14,7 @@ export default tseslint.config(
     files: ['src/**/*.{ts,tsx}'],
     plugins: { 'import-x': importX },
     rules: {
-      '@typescript-eslint/consistent-type-imports': [
-        'error',
-        { fixStyle: 'inline-type-imports' },
-      ],
+      '@typescript-eslint/consistent-type-imports': ['error', { fixStyle: 'inline-type-imports' }],
     },
   },
   {
@@ -30,8 +27,10 @@ export default tseslint.config(
         {
           patterns: [
             {
-              regex: '^(react($|/)|react-dom($|/)|fastify|@modelcontextprotocol/)|(^|/)(google|bridge|mcp|extension)(/|$)',
-              message: 'src/core/** must remain pure with no Node, Google, bridge, MCP, extension, or React imports.',
+              regex:
+                '^(react($|/)|react-dom($|/)|fastify|@modelcontextprotocol/)|(^|/)(google|bridge|mcp|extension)(/|$)',
+              message:
+                'src/core/** must remain pure with no Node, Google, bridge, MCP, extension, or React imports.',
             },
           ],
         },
@@ -39,7 +38,13 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/google/**/*.ts', 'src/bridge/**/*.ts', 'src/mcp/**/*.ts', 'tests/**/*.ts', '*.config.{js,ts}'],
+    files: [
+      'src/google/**/*.ts',
+      'src/bridge/**/*.ts',
+      'src/mcp/**/*.ts',
+      'tests/**/*.ts',
+      '*.config.{js,ts}',
+    ],
     languageOptions: { globals: globals.node },
   },
   {

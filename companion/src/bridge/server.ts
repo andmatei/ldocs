@@ -399,7 +399,9 @@ export async function buildBridgeServer(deps: BridgeServerDeps): Promise<Fastify
       const item = list.find((p) => p.id === id);
       if (!item) return reply.code(404).send({ error: 'Proposal not found' });
       if (item.status === 'posted' || item.status === 'posting') {
-        return reply.code(409).send({ error: `Proposal is already ${item.status}`, proposal: item });
+        return reply
+          .code(409)
+          .send({ error: `Proposal is already ${item.status}`, proposal: item });
       }
       if (item.status === 'needs_verification') {
         return reply.code(409).send({
@@ -431,7 +433,8 @@ export async function buildBridgeServer(deps: BridgeServerDeps): Promise<Fastify
       if (item.kind === 'suggestion' && anchor.overlapsOpaque) {
         const blocked = await deps.store.updateProposal(docId, id, {
           anchorStatus: anchor.status,
-          error: 'Quote overlaps a smart chip or open suggestion; post as an anchored comment instead.',
+          error:
+            'Quote overlaps a smart chip or open suggestion; post as an anchored comment instead.',
         });
         emitEvent('proposals', { docId, proposals: await deps.store.listProposals(docId) });
         return reply.code(409).send({ error: blocked?.error, proposal: blocked });

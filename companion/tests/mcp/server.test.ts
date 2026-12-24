@@ -4,8 +4,31 @@ import { buildDocsMcpServer, type McpBridgeClient } from '../../src/mcp/server.j
 function makeFakeClient(): { client: McpBridgeClient; staged: unknown[] } {
   const staged: unknown[] = [];
   const client: McpBridgeClient = {
-    listOpenDocs: async () => [{ documentId: 'doc1', url: 'https://docs.google.com/document/d/doc1/edit', title: 'T', revisionId: 'r1', updatedAt: '2026-12-24' }],
-    getOutline: async () => ({ documentId: 'doc1', title: 'T', revisionId: 'r1', sections: [{ sectionId: 's1', tabId: 't.0', tabTitle: 'Main', heading: 'Intro', level: 'HEADING_1', charCount: 40 }], openCommentCount: 0 }),
+    listOpenDocs: async () => [
+      {
+        documentId: 'doc1',
+        url: 'https://docs.google.com/document/d/doc1/edit',
+        title: 'T',
+        revisionId: 'r1',
+        updatedAt: '2026-12-24',
+      },
+    ],
+    getOutline: async () => ({
+      documentId: 'doc1',
+      title: 'T',
+      revisionId: 'r1',
+      sections: [
+        {
+          sectionId: 's1',
+          tabId: 't.0',
+          tabTitle: 'Main',
+          heading: 'Intro',
+          level: 'HEADING_1',
+          charCount: 40,
+        },
+      ],
+      openCommentCount: 0,
+    }),
     readSection: async () => ({ sectionId: 's1', heading: 'Intro', text: 'Body text' }),
     searchDoc: async () => [{ pid: 'p1', tabId: 't.0', sectionId: 's1', snippet: 'Body text' }],
     stageProposal: async (docId, input) => {

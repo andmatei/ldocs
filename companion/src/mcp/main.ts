@@ -18,14 +18,22 @@ function createHttpBridgeClient(baseUrl: string, secret: string): McpBridgeClien
   };
 
   return {
-    listOpenDocs: async () => (await req<{ docs: Awaited<ReturnType<McpBridgeClient['listOpenDocs']>> }>('/api/v1/docs/open')).docs,
-    getOutline: async (docId) => req('/api/v1/docs/open', { method: 'POST', body: JSON.stringify({ url: docId }) }),
+    listOpenDocs: async () =>
+      (
+        await req<{ docs: Awaited<ReturnType<McpBridgeClient['listOpenDocs']>> }>(
+          '/api/v1/docs/open',
+        )
+      ).docs,
+    getOutline: async (docId) =>
+      req('/api/v1/docs/open', { method: 'POST', body: JSON.stringify({ url: docId }) }),
     readSection: async (docId, sectionId) =>
       req(`/api/v1/docs/${encodeURIComponent(docId)}/sections/${encodeURIComponent(sectionId)}`),
     searchDoc: async (docId, query) =>
-      (await req<{ hits: Awaited<ReturnType<McpBridgeClient['searchDoc']>> }>(
-        `/api/v1/docs/${encodeURIComponent(docId)}/search?q=${encodeURIComponent(query)}`,
-      )).hits,
+      (
+        await req<{ hits: Awaited<ReturnType<McpBridgeClient['searchDoc']>> }>(
+          `/api/v1/docs/${encodeURIComponent(docId)}/search?q=${encodeURIComponent(query)}`,
+        )
+      ).hits,
     stageProposal: async (docId, input) => {
       const out = await req<{ proposal: { id: string; status: string } }>(
         `/api/v1/docs/${encodeURIComponent(docId)}/proposals`,

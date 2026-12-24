@@ -25,7 +25,13 @@ function makeFakeRawDoc(commentId: string, text: string) {
                 endIndex: 30,
                 paragraph: {
                   paragraphStyle: { namedStyleType: 'NORMAL_TEXT' },
-                  elements: [{ startIndex: 1, endIndex: 30, textRun: { content: 'This sentence is wordy here.\n' } }],
+                  elements: [
+                    {
+                      startIndex: 1,
+                      endIndex: 30,
+                      textRun: { content: 'This sentence is wordy here.\n' },
+                    },
+                  ],
                 },
               },
             ],
@@ -55,7 +61,12 @@ describe('CommentWatcher', () => {
 
     const fakeDocs = {
       listDriveComments: async (): Promise<DriveCommentSummary[]> => [
-        { id: 'c1', resolved: false, content: 'Regular human comment without mentions', replies: [] },
+        {
+          id: 'c1',
+          resolved: false,
+          content: 'Regular human comment without mentions',
+          replies: [],
+        },
       ],
       getDocument: async () => {
         getDocCalls += 1;
@@ -103,7 +114,8 @@ describe('CommentWatcher', () => {
     } as unknown as GoogleDocsClient;
 
     const sessions = new SessionManager({
-      runner: async () => JSON.stringify({ reply: 'Tightened.', suggestion: { replace: 'This sentence is clear.' } }),
+      runner: async () =>
+        JSON.stringify({ reply: 'Tightened.', suggestion: { replace: 'This sentence is clear.' } }),
     });
 
     const watcher = new CommentWatcher({ docs: fakeDocs, store, sessions });

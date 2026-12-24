@@ -40,7 +40,9 @@ interface InternalSession {
 }
 
 export function extractJsonObject(raw: string): Record<string, unknown> {
-  const cleaned = String(raw ?? '').replace(ANSI_RE, '').trim();
+  const cleaned = String(raw ?? '')
+    .replace(ANSI_RE, '')
+    .trim();
   const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced?.[1] ? fenced[1].trim() : cleaned;
   const start = candidate.indexOf('{');
@@ -144,7 +146,10 @@ function makeParagraphMap(model: DocModel): Map<string, string> {
   return new Map(model.paragraphs.map((p) => [p.pid, p.text]));
 }
 
-function diffParagraphs(prev: Map<string, string>, next: Map<string, string>): { changed: string[]; ratio: number } {
+function diffParagraphs(
+  prev: Map<string, string>,
+  next: Map<string, string>,
+): { changed: string[]; ratio: number } {
   const keys = new Set([...prev.keys(), ...next.keys()]);
   if (keys.size === 0) return { changed: [], ratio: 0 };
   const changed: string[] = [];
@@ -169,9 +174,7 @@ export class SessionManager {
   private readonly now: () => number;
   private readonly runner: HarnessRunner;
 
-  constructor(
-    options: { ttlMs?: number; now?: () => number; runner?: HarnessRunner } = {},
-  ) {
+  constructor(options: { ttlMs?: number; now?: () => number; runner?: HarnessRunner } = {}) {
     this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
     this.now = options.now ?? (() => Date.now());
     this.runner = options.runner ?? defaultHarnessRunner;
@@ -312,7 +315,11 @@ export class SessionManager {
     userPrompt: string,
     pinnedContext?: string,
   ): Promise<{ session: SessionSummary; proposals: ProposalV1[] }> {
-    const { session, docContextBlock } = this.prepareSessionForTurn(docModel, identity, pinnedContext);
+    const { session, docContextBlock } = this.prepareSessionForTurn(
+      docModel,
+      identity,
+      pinnedContext,
+    );
     const modeRule =
       identity.mode === 'reviewer'
         ? 'Your mode is REVIEWER: emit ONLY kind="comment" proposals, never kind="suggestion".'
@@ -369,7 +376,8 @@ export class SessionManager {
         kind: item['kind'] === 'suggestion' ? 'suggestion' : 'comment',
         tabId: typeof item['tabId'] === 'string' ? item['tabId'] : undefined,
         quote: String(item['quote'] ?? '').trim(),
-        contextBefore: typeof item['contextBefore'] === 'string' ? item['contextBefore'] : undefined,
+        contextBefore:
+          typeof item['contextBefore'] === 'string' ? item['contextBefore'] : undefined,
         contextAfter: typeof item['contextAfter'] === 'string' ? item['contextAfter'] : undefined,
         body: String(item['body'] ?? '').trim(),
         replace: typeof item['replace'] === 'string' ? item['replace'] : undefined,

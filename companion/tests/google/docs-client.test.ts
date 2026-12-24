@@ -65,7 +65,9 @@ describe('GoogleDocsClient', () => {
 
   it('throws non-retryable PartialWriteError on ALL_FAILED_UNKNOWN_REASON', async () => {
     const fetchImpl: typeof fetch = async () =>
-      new Response(JSON.stringify({ commentUpdateState: 'ALL_FAILED_UNKNOWN_REASON' }), { status: 200 });
+      new Response(JSON.stringify({ commentUpdateState: 'ALL_FAILED_UNKNOWN_REASON' }), {
+        status: 200,
+      });
 
     const client = new GoogleDocsClient(fakeProvider(), fetchImpl);
     await expect(
@@ -103,9 +105,7 @@ describe('GoogleDocsClient', () => {
       if (url.includes('drive/v3/files')) {
         return new Response(
           JSON.stringify({
-            comments: [
-              { id: 'c1', resolved: false, content: '@opencode help', replies: [] },
-            ],
+            comments: [{ id: 'c1', resolved: false, content: '@opencode help', replies: [] }],
           }),
           { status: 200 },
         );
@@ -140,7 +140,9 @@ describe('GoogleDocsClient', () => {
       attempts += 1;
       const auth = new Headers(init?.headers).get('Authorization');
       if (auth === 'Bearer expired') return new Response('unauthorized', { status: 401 });
-      return new Response(JSON.stringify({ documentId: 'doc1', revisionId: 'r1', tabs: [] }), { status: 200 });
+      return new Response(JSON.stringify({ documentId: 'doc1', revisionId: 'r1', tabs: [] }), {
+        status: 200,
+      });
     };
 
     const client = new GoogleDocsClient(fakeProvider(['expired', 'fresh']), fetchImpl);

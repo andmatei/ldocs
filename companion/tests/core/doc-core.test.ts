@@ -57,7 +57,11 @@ describe('doc-core', () => {
           status: 'OPEN',
           plainTextQuote: 'world',
           anchorId: 'a1',
-          headPost: { postId: 'p1', content: '@opencode tighten', author: { displayName: 'Ada', me: true } },
+          headPost: {
+            postId: 'p1',
+            content: '@opencode tighten',
+            author: { displayName: 'Ada', me: true },
+          },
           replies: [],
         },
       ],
@@ -74,7 +78,12 @@ describe('doc-core', () => {
   });
 
   it('handles empty docs and heading-less docs via paragraph-window chunking', () => {
-    const empty = extractDocModel({ documentId: 'd'.repeat(22), title: 'Empty', revisionId: 'r0', tabs: [] });
+    const empty = extractDocModel({
+      documentId: 'd'.repeat(22),
+      title: 'Empty',
+      revisionId: 'r0',
+      tabs: [],
+    });
     expect(chunkByHeadings(empty)).toEqual([]);
 
     const longBody = Array.from({ length: 12 }, (_, i) => ({
@@ -95,7 +104,12 @@ describe('doc-core', () => {
       documentId: 'd'.repeat(22),
       title: 'No Headings',
       revisionId: 'r1',
-      tabs: [{ tabProperties: { tabId: 't.0', title: 'Main' }, documentTab: { body: { content: longBody } } }],
+      tabs: [
+        {
+          tabProperties: { tabId: 't.0', title: 'Main' },
+          documentTab: { body: { content: longBody } },
+        },
+      ],
     });
     const sections = chunkByHeadings(model, 300);
     expect(sections.length).toBeGreaterThan(2);
@@ -126,7 +140,9 @@ describe('doc-core', () => {
                   endIndex: 25,
                   paragraph: {
                     paragraphStyle: { namedStyleType: 'NORMAL_TEXT' },
-                    elements: [{ startIndex: 10, endIndex: 25, textRun: { content: 'Ship PR 1 fast\n' } }],
+                    elements: [
+                      { startIndex: 10, endIndex: 25, textRun: { content: 'Ship PR 1 fast\n' } },
+                    ],
                   },
                 },
               ],
@@ -150,7 +166,13 @@ describe('doc-core', () => {
                                     endIndex: 12,
                                     paragraph: {
                                       paragraphStyle: { namedStyleType: 'NORMAL_TEXT' },
-                                      elements: [{ startIndex: 2, endIndex: 12, textRun: { content: 'Cell text\n' } }],
+                                      elements: [
+                                        {
+                                          startIndex: 2,
+                                          endIndex: 12,
+                                          textRun: { content: 'Cell text\n' },
+                                        },
+                                      ],
                                     },
                                   },
                                 ],

@@ -123,7 +123,13 @@ export class GoogleDocsClient {
 
   async insertComment(
     docId: string,
-    input: { tabId: string; startIndex: number; endIndex: number; content: string; requiredRevisionId?: string },
+    input: {
+      tabId: string;
+      startIndex: number;
+      endIndex: number;
+      content: string;
+      requiredRevisionId?: string;
+    },
   ): Promise<{ commentId: string | null; revisionId: string }> {
     const id = encodeURIComponent(docId);
     const body: Record<string, unknown> = {

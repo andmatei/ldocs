@@ -22,7 +22,10 @@ const makeDoc = (paragraphs: Array<{ start: number; elements: unknown[] }>) =>
             content: paragraphs.map((p) => ({
               startIndex: p.start,
               endIndex: p.start + 50,
-              paragraph: { paragraphStyle: { namedStyleType: 'NORMAL_TEXT' }, elements: p.elements },
+              paragraph: {
+                paragraphStyle: { namedStyleType: 'NORMAL_TEXT' },
+                elements: p.elements,
+              },
             })),
           },
         },
@@ -35,11 +38,23 @@ describe('reanchorQuote', () => {
     const model = makeDoc([
       {
         start: 1,
-        elements: [{ startIndex: 1, endIndex: 35, textRun: { content: 'Alpha deploys the service safely.\n' } }],
+        elements: [
+          {
+            startIndex: 1,
+            endIndex: 35,
+            textRun: { content: 'Alpha deploys the service safely.\n' },
+          },
+        ],
       },
       {
         start: 40,
-        elements: [{ startIndex: 40, endIndex: 74, textRun: { content: 'Beta restarts the service hourly.\n' } }],
+        elements: [
+          {
+            startIndex: 40,
+            endIndex: 74,
+            textRun: { content: 'Beta restarts the service hourly.\n' },
+          },
+        ],
       },
     ]);
 
@@ -75,7 +90,11 @@ describe('reanchorQuote', () => {
       {
         start: 20,
         elements: [
-          { startIndex: 20, endIndex: 27, textRun: { content: 'Pending', suggestedInsertionIds: ['s9'] } },
+          {
+            startIndex: 20,
+            endIndex: 27,
+            textRun: { content: 'Pending', suggestedInsertionIds: ['s9'] },
+          },
           { startIndex: 27, endIndex: 33, textRun: { content: ' text\n' } },
         ],
       },
@@ -117,7 +136,9 @@ describe('diff compiler', () => {
   });
 
   it('builds comment, reply, and updatePost requests', () => {
-    expect(compileCommentRequest({ tabId: 't.0', startIndex: 1, endIndex: 5, content: 'hi' })).toEqual({
+    expect(
+      compileCommentRequest({ tabId: 't.0', startIndex: 1, endIndex: 5, content: 'hi' }),
+    ).toEqual({
       insertComment: { content: 'hi', range: { startIndex: 1, endIndex: 5, tabId: 't.0' } },
     });
     expect(compileReplyRequest({ commentId: 'c1', content: 'ok', resolve: true })).toEqual({

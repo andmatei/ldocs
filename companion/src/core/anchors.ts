@@ -80,7 +80,8 @@ export function reanchorQuote(
 
   if (wantBefore || wantAfter) {
     const matched = candidates.filter((c) => {
-      const beforeOk = !wantBefore || c.before.endsWith(wantBefore) || c.before.includes(wantBefore);
+      const beforeOk =
+        !wantBefore || c.before.endsWith(wantBefore) || c.before.includes(wantBefore);
       const afterOk = !wantAfter || c.after.startsWith(wantAfter) || c.after.includes(wantAfter);
       return beforeOk && afterOk;
     });

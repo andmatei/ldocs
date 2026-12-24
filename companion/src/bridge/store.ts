@@ -104,9 +104,10 @@ export class CompanionStore {
     const existing = await this.readInstall();
     const record: InstallRecord = {
       schemaVersion: 1,
-      secret: existing?.secret && /^[0-9a-f]{64}$/.test(existing.secret)
-        ? existing.secret
-        : randomBytes(32).toString('hex'),
+      secret:
+        existing?.secret && /^[0-9a-f]{64}$/.test(existing.secret)
+          ? existing.secret
+          : randomBytes(32).toString('hex'),
       port,
     };
     await writeJsonAtomic(this.installPath(), record);
@@ -192,7 +193,19 @@ export class CompanionStore {
   async updateProposal(
     docId: string,
     id: string,
-    patch: Partial<Pick<StagedProposal, 'quote' | 'body' | 'replace' | 'status' | 'postedAt' | 'anchorStatus' | 'error' | 'remoteIds'>>,
+    patch: Partial<
+      Pick<
+        StagedProposal,
+        | 'quote'
+        | 'body'
+        | 'replace'
+        | 'status'
+        | 'postedAt'
+        | 'anchorStatus'
+        | 'error'
+        | 'remoteIds'
+      >
+    >,
   ): Promise<StagedProposal | null> {
     const list = await this.listProposals(docId);
     let updated: StagedProposal | null = null;

@@ -67,7 +67,8 @@ export function compileCommentRequest(input: {
   content: string;
 }): Record<string, unknown> {
   if (!input.content.trim()) throw new Error('Comment content must be non-empty');
-  if (input.startIndex >= input.endIndex) throw new Error('Comment range startIndex must be < endIndex');
+  if (input.startIndex >= input.endIndex)
+    throw new Error('Comment range startIndex must be < endIndex');
   return {
     insertComment: {
       content: input.content,

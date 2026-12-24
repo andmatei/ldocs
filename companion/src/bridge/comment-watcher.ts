@@ -24,7 +24,10 @@ function isBotOwnedReply(text: string, handles: string[]): boolean {
   return handles.some((h) => trimmed.toLowerCase().startsWith(`[${h.toLowerCase()}] `));
 }
 
-function findMentionedIdentity(text: string, identities: AgentIdentity[]): AgentIdentity | undefined {
+function findMentionedIdentity(
+  text: string,
+  identities: AgentIdentity[],
+): AgentIdentity | undefined {
   for (const id of identities) {
     const re = new RegExp(`(^|\\s)@${escapeRegExp(id.handle)}\\b`, 'i');
     if (re.test(text)) return id;
@@ -141,7 +144,12 @@ export class CommentWatcher {
     const prefix = `[${identity.handle}] `;
     let ackPostId: string | null = null;
 
-    this.onEvent?.({ docId, commentId: thread.commentId, handle: identity.handle, state: 'working' });
+    this.onEvent?.({
+      docId,
+      commentId: thread.commentId,
+      handle: identity.handle,
+      state: 'working',
+    });
     try {
       const ack = await this.docs.addCommentReply(docId, {
         commentId: thread.commentId,
@@ -217,7 +225,12 @@ export class CommentWatcher {
       } else {
         await this.docs.addCommentReply(docId, { commentId: thread.commentId, content: finalText });
       }
-      this.onEvent?.({ docId, commentId: thread.commentId, handle: identity.handle, state: 'done' });
+      this.onEvent?.({
+        docId,
+        commentId: thread.commentId,
+        handle: identity.handle,
+        state: 'done',
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (ackPostId) {
@@ -229,7 +242,12 @@ export class CommentWatcher {
           })
           .catch(() => {});
       }
-      this.onEvent?.({ docId, commentId: thread.commentId, handle: identity.handle, state: 'failed' });
+      this.onEvent?.({
+        docId,
+        commentId: thread.commentId,
+        handle: identity.handle,
+        state: 'failed',
+      });
     }
   }
 }

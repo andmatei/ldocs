@@ -181,7 +181,11 @@ export function extractDocModel(rawDoc: unknown): DocModel {
       for (const [aid, anchor] of Object.entries(tab.documentTab?.commentAnchors ?? {})) {
         const range = anchor.ranges?.[0];
         if (range && range.startIndex !== undefined && range.endIndex !== undefined) {
-          commentAnchors.set(aid, { tabId, startIndex: range.startIndex, endIndex: range.endIndex });
+          commentAnchors.set(aid, {
+            tabId,
+            startIndex: range.startIndex,
+            endIndex: range.endIndex,
+          });
         }
       }
     }
@@ -327,7 +331,9 @@ export function renderCompactDoc(model: DocModel, maxChars = 25_000): string {
       : '';
     const line = `[${p.pid} | ${p.tabTitle}] ${prefix}${p.text}`;
     if (total + line.length > maxChars) {
-      lines.push(`\n... (truncated at ${maxChars} chars; ${model.paragraphs.length} paragraphs total)`);
+      lines.push(
+        `\n... (truncated at ${maxChars} chars; ${model.paragraphs.length} paragraphs total)`,
+      );
       break;
     }
     lines.push(line);

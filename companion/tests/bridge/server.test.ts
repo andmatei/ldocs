@@ -32,7 +32,13 @@ function makeRawDoc() {
                 endIndex: 35,
                 paragraph: {
                   paragraphStyle: { namedStyleType: 'NORMAL_TEXT' },
-                  elements: [{ startIndex: 1, endIndex: 35, textRun: { content: 'This draft needs clear metrics.\n' } }],
+                  elements: [
+                    {
+                      startIndex: 1,
+                      endIndex: 35,
+                      textRun: { content: 'This draft needs clear metrics.\n' },
+                    },
+                  ],
                 },
               },
             ],
@@ -58,7 +64,11 @@ describe('Bridge server', () => {
     const watcher = new CommentWatcher({ docs, store, sessions });
     app = await buildBridgeServer({ store, docs, sessions, watcher, secret });
 
-    const health = await app.inject({ method: 'GET', url: '/health', headers: { host: '127.0.0.1:43120' } });
+    const health = await app.inject({
+      method: 'GET',
+      url: '/health',
+      headers: { host: '127.0.0.1:43120' },
+    });
     expect(health.statusCode).toBe(200);
 
     const noAuth = await app.inject({
@@ -100,7 +110,12 @@ describe('Bridge server', () => {
         JSON.stringify({
           proposals: [
             { kind: 'comment', quote: 'clear metrics', body: 'Define target latency.' },
-            { kind: 'suggestion', quote: 'clear metrics', body: 'Tighten', replace: 'p99 latency targets' },
+            {
+              kind: 'suggestion',
+              quote: 'clear metrics',
+              body: 'Tighten',
+              replace: 'p99 latency targets',
+            },
           ],
         }),
     });
