@@ -108,6 +108,63 @@ describe('reanchorQuote', () => {
     expect(suggHit.status).toBe('exact');
     expect(suggHit.overlapsOpaque).toBe(true);
   });
+
+  it('C1: flags quotes spanning a skipped suggestedDeletionIds run or unhandled element as overlapsOpaque', () => {
+    const model = makeDoc([
+      {
+        start: 1,
+        elements: [
+          { startIndex: 1, endIndex: 5, textRun: { content: 'foo ' } },
+          {
+            startIndex: 5,
+            endIndex: 9,
+            textRun: { content: 'old ', suggestedDeletionIds: ['s1'] },
+          },
+          { startIndex: 9, endIndex: 13, textRun: { content: 'bar\n' } },
+        ],
+      },
+    ]);
+    const res = reanchorQuote(model, { quote: 'foo bar' });
+    expect(res.status).toBe('exact');
+    expect(res.overlapsOpaque).toBe(true);
+  });
+
+  it('I2 & I4: returns matchedText + context and handles repeated whitespace near 32-char boundary', () => {
+    const model = makeDoc([
+      {
+        start: 1,
+        elements: [
+          {
+            startIndex: 1,
+            endIndex: 70,
+            textRun: {
+              content: 'Alpha     extra     spaces before the service in first paragraph.\n',
+            },
+          },
+        ],
+      },
+      {
+        start: 80,
+        elements: [
+          {
+            startIndex: 80,
+            endIndex: 140,
+            textRun: {
+              content: 'Beta      extra     spaces before the service in second paragraph.\n',
+            },
+          },
+        ],
+      },
+    ]);
+    const remapped = reanchorQuote(model, {
+      quote: '  the service  ',
+      contextBefore: 'Beta extra spaces before',
+      contextAfter: 'in second',
+    });
+    expect(remapped.status).toBe('remapped');
+    expect(remapped.matchedText).toBe('the service');
+    expect(remapped.contextAfter).toContain('in second');
+  });
 });
 
 describe('diff compiler', () => {
@@ -133,6 +190,18 @@ describe('diff compiler', () => {
         newText: 'same',
       }),
     ).toThrow();
+  });
+
+  it('C1: rejects SUGGEST ranges whose UTF-16 span does not equal oldText length', () => {
+    expect(() =>
+      compileSuggestionRequests({
+        tabId: 't.0',
+        startIndex: 1,
+        endIndex: 12,
+        oldText: 'foo bar',
+        newText: 'foo baz',
+      }),
+    ).toThrow(/length|span/i);
   });
 
   it('builds comment, reply, and updatePost requests', () => {

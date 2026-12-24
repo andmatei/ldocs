@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { parseDocId } from '../core/doc-core.js';
 import type { AgentIdentity, SessionSummary, StagedProposal } from '../core/types.js';
 import { createBridgeApi, type OpenedDocInfo, type SaveIdentityPayload } from './api.js';
@@ -41,6 +41,13 @@ export function App() {
   });
 
   const activeDocId = useMemo(() => tryParseDocId(activeUrl), [activeUrl]);
+  const activeDocIdRef = useRef(activeDocId);
+  const activeUrlRef = useRef(activeUrl);
+  useEffect(() => {
+    activeDocIdRef.current = activeDocId;
+    activeUrlRef.current = activeUrl;
+  }, [activeDocId, activeUrl]);
+
   const api = useMemo(
     () => (paired && token ? createBridgeApi({ baseUrl: bridgeUrl, token }) : null),
     [bridgeUrl, paired, token],
@@ -62,6 +69,13 @@ export function App() {
 
   useEffect(() => {
     let cancelled = false;
+    let currentWindowId: number | undefined;
+
+    if (typeof chrome !== 'undefined' && chrome.windows?.getCurrent) {
+      void chrome.windows.getCurrent().then((win) => {
+        if (!cancelled) currentWindowId = win?.id;
+      });
+    }
     if (typeof chrome !== 'undefined' && chrome.tabs?.query) {
       void chrome.tabs.query({ active: true, currentWindow: true }).then(([active]) => {
         if (!cancelled) setActiveUrl(active?.url ?? '');
@@ -72,8 +86,16 @@ export function App() {
         cancelled = true;
       };
     }
-    const listener = (msg: { type?: string; url?: string }) => {
-      if (msg?.type === 'ACTIVE_TAB') setActiveUrl(msg.url ?? '');
+    const listener = (msg: { type?: string; url?: string; windowId?: number }) => {
+      if (msg?.type !== 'ACTIVE_TAB') return;
+      if (
+        currentWindowId !== undefined &&
+        msg.windowId !== undefined &&
+        msg.windowId !== currentWindowId
+      ) {
+        return;
+      }
+      setActiveUrl(msg.url ?? '');
     };
     chrome.runtime.onMessage.addListener(listener);
     return () => {
@@ -84,6 +106,8 @@ export function App() {
 
   const refreshDocState = useCallback(async () => {
     if (!api) return;
+    const reqDocId = activeDocIdRef.current;
+    const reqUrl = activeUrlRef.current;
     try {
       const ids = await api.listIdentities();
       setIdentities(ids);
@@ -93,7 +117,7 @@ export function App() {
       return;
     }
 
-    if (!activeDocId) {
+    if (!reqDocId) {
       setDocInfo(null);
       setSessions([]);
       setProposals([]);
@@ -103,23 +127,29 @@ export function App() {
 
     try {
       const [info, sess, props] = await Promise.all([
-        api.openDoc(activeUrl),
-        api.listSessions(activeDocId),
-        api.listProposals(activeDocId),
+        api.openDoc(reqUrl),
+        api.listSessions(reqDocId),
+        api.listProposals(reqDocId),
       ]);
+      if (activeDocIdRef.current !== reqDocId) return;
       setDocInfo(info);
       setSessions(sess);
       setProposals(props);
       setWatcherEnabled(info.watcherEnabled);
       setStatus({ text: '', tone: '' });
     } catch (err) {
-      setStatus({ text: err instanceof Error ? err.message : String(err), tone: 'error' });
+      if (activeDocIdRef.current === reqDocId) {
+        setStatus({ text: err instanceof Error ? err.message : String(err), tone: 'error' });
+      }
     }
-  }, [api, activeDocId, activeUrl]);
+  }, [api]);
 
+  // Key automatic doc fetch on activeDocId (not raw URL hash) to avoid re-fetching on heading jumps.
   useEffect(() => {
     if (!api) return;
     let cancelled = false;
+    const reqDocId = activeDocId;
+    const reqUrl = activeUrlRef.current || `https://docs.google.com/document/d/${reqDocId}/edit`;
     void (async () => {
       try {
         const ids = await api.listIdentities();
@@ -127,12 +157,13 @@ export function App() {
         setIdentities(ids);
         setSelectedAgentId((prev) => (ids.some((i) => i.id === prev) ? prev : (ids[0]?.id ?? '')));
       } catch (err) {
-        if (!cancelled)
+        if (!cancelled) {
           setStatus({ text: err instanceof Error ? err.message : String(err), tone: 'error' });
+        }
         return;
       }
 
-      if (!activeDocId) {
+      if (!reqDocId) {
         if (!cancelled) {
           setDocInfo(null);
           setSessions([]);
@@ -144,25 +175,26 @@ export function App() {
 
       try {
         const [info, sess, props] = await Promise.all([
-          api.openDoc(activeUrl),
-          api.listSessions(activeDocId),
-          api.listProposals(activeDocId),
+          api.openDoc(reqUrl),
+          api.listSessions(reqDocId),
+          api.listProposals(reqDocId),
         ]);
-        if (cancelled) return;
+        if (cancelled || activeDocIdRef.current !== reqDocId) return;
         setDocInfo(info);
         setSessions(sess);
         setProposals(props);
         setWatcherEnabled(info.watcherEnabled);
         setStatus({ text: '', tone: '' });
       } catch (err) {
-        if (!cancelled)
+        if (!cancelled && activeDocIdRef.current === reqDocId) {
           setStatus({ text: err instanceof Error ? err.message : String(err), tone: 'error' });
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [api, activeDocId, activeUrl]);
+  }, [api, activeDocId]);
 
   useEffect(() => {
     if (!api) return;
@@ -172,21 +204,25 @@ export function App() {
         setIdentities(data['identities'] as AgentIdentity[]);
       } else if (
         ev.type === 'proposals' &&
-        data['docId'] === activeDocId &&
+        data['docId'] === activeDocIdRef.current &&
         Array.isArray(data['proposals'])
       ) {
         setProposals(data['proposals'] as StagedProposal[]);
       } else if (
         ev.type === 'sessions' &&
-        data['docId'] === activeDocId &&
+        data['docId'] === activeDocIdRef.current &&
         Array.isArray(data['sessions'])
       ) {
         setSessions(data['sessions'] as SessionSummary[]);
-      } else if (ev.type === 'watcher' && data['docId'] === activeDocId) {
+      } else if (ev.type === 'watcher' && data['docId'] === activeDocIdRef.current) {
         setWatcherEnabled(Boolean(data['enabled']));
       }
     });
-  }, [api, activeDocId]);
+  }, [api]);
+
+  const reportError = (err: unknown) => {
+    setStatus({ text: err instanceof Error ? err.message : String(err), tone: 'error' });
+  };
 
   const handlePair = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -202,48 +238,62 @@ export function App() {
       setPaired(true);
       setStatus({ text: 'Connected to local bridge.', tone: 'ok' });
     } catch (err) {
-      setStatus({ text: err instanceof Error ? err.message : String(err), tone: 'error' });
+      reportError(err);
     }
   };
 
   const handleRun = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!api || !activeDocId || !selectedIdentity) return;
+    const runDocId = activeDocId;
+    const runUrl = activeUrl;
     setRunning(true);
     setStatus({ text: `Running @${selectedIdentity.handle}…`, tone: '' });
     try {
       const out = await api.runAgent(
-        activeUrl,
+        runUrl,
         selectedIdentity.id,
         prompt.trim(),
         pinnedContext.trim() || undefined,
       );
+      if (activeDocIdRef.current !== runDocId) return;
       setStatus({ text: `Staged ${out.proposals.length} proposal(s) privately.`, tone: 'ok' });
-      setProposals(await api.listProposals(activeDocId));
-      setSessions(await api.listSessions(activeDocId));
+      const [nextProps, nextSess] = await Promise.all([
+        api.listProposals(runDocId),
+        api.listSessions(runDocId),
+      ]);
+      if (activeDocIdRef.current !== runDocId) return;
+      setProposals(nextProps);
+      setSessions(nextSess);
     } catch (err) {
-      setStatus({ text: err instanceof Error ? err.message : String(err), tone: 'error' });
+      if (activeDocIdRef.current === runDocId) reportError(err);
     } finally {
       setRunning(false);
     }
   };
 
-  const handleSaveIdentity = async (payload: SaveIdentityPayload) => {
-    if (!api) return;
+  const handleSaveIdentity = async (payload: SaveIdentityPayload): Promise<boolean> => {
+    if (!api) return false;
     try {
       await api.saveIdentity(payload);
       setIdentities(await api.listIdentities());
       setStatus({ text: `Saved @${payload.handle}.`, tone: 'ok' });
+      return true;
     } catch (err) {
-      setStatus({ text: err instanceof Error ? err.message : String(err), tone: 'error' });
+      reportError(err);
+      return false;
     }
   };
 
   const handleDeleteIdentity = async (id: string) => {
     if (!api) return;
-    await api.deleteIdentity(id);
-    setIdentities(await api.listIdentities());
-    setStatus({ text: 'Identity removed.', tone: 'ok' });
+    try {
+      await api.deleteIdentity(id);
+      setIdentities(await api.listIdentities());
+      setStatus({ text: 'Identity removed.', tone: 'ok' });
+    } catch (err) {
+      reportError(err);
+    }
   };
 
   return (
@@ -394,34 +444,52 @@ export function App() {
                   sessions={sessions}
                   watcherEnabled={watcherEnabled}
                   onCreateSession={async () => {
-                    if (!api || !selectedIdentity) return;
-                    await api.createSession(
-                      activeUrl,
-                      selectedIdentity.id,
-                      pinnedContext.trim() || undefined,
-                    );
-                    setSessions(await api.listSessions(activeDocId));
-                    setStatus({
-                      text: `Warm session ready for @${selectedIdentity.handle}.`,
-                      tone: 'ok',
-                    });
+                    if (!api || !selectedIdentity || !activeDocId) return;
+                    const docIdSnap = activeDocId;
+                    try {
+                      await api.createSession(
+                        activeUrl,
+                        selectedIdentity.id,
+                        pinnedContext.trim() || undefined,
+                      );
+                      if (activeDocIdRef.current !== docIdSnap) return;
+                      setSessions(await api.listSessions(docIdSnap));
+                      setStatus({
+                        text: `Warm session ready for @${selectedIdentity.handle}.`,
+                        tone: 'ok',
+                      });
+                    } catch (err) {
+                      reportError(err);
+                    }
                   }}
                   onStopSession={async (agentId) => {
                     if (!api || !activeDocId) return;
-                    await api.stopSession(activeDocId, agentId);
-                    setSessions(await api.listSessions(activeDocId));
-                    setStatus({ text: 'Session stopped.', tone: 'ok' });
+                    const docIdSnap = activeDocId;
+                    try {
+                      await api.stopSession(docIdSnap, agentId);
+                      if (activeDocIdRef.current !== docIdSnap) return;
+                      setSessions(await api.listSessions(docIdSnap));
+                      setStatus({ text: 'Session stopped.', tone: 'ok' });
+                    } catch (err) {
+                      reportError(err);
+                    }
                   }}
                   onToggleWatcher={async (enabled) => {
                     if (!api || !activeDocId) return;
-                    const res = await api.setWatcher(activeDocId, enabled);
-                    setWatcherEnabled(res.enabled);
-                    setStatus({
-                      text: res.enabled
-                        ? '@handle watcher enabled for this Doc.'
-                        : '@handle watcher paused.',
-                      tone: 'ok',
-                    });
+                    const docIdSnap = activeDocId;
+                    try {
+                      const res = await api.setWatcher(docIdSnap, enabled);
+                      if (activeDocIdRef.current !== docIdSnap) return;
+                      setWatcherEnabled(res.enabled);
+                      setStatus({
+                        text: res.enabled
+                          ? '@handle watcher enabled for this Doc.'
+                          : '@handle watcher paused.',
+                        tone: 'ok',
+                      });
+                    } catch (err) {
+                      reportError(err);
+                    }
                   }}
                 />
 
@@ -430,26 +498,47 @@ export function App() {
                   proposals={proposals}
                   onUpdate={async (id, patch) => {
                     if (!api || !activeDocId) return;
-                    await api.updateProposal(activeDocId, id, patch);
-                    setProposals(await api.listProposals(activeDocId));
+                    const docIdSnap = activeDocId;
+                    try {
+                      await api.updateProposal(docIdSnap, id, patch);
+                      if (activeDocIdRef.current === docIdSnap) {
+                        setProposals(await api.listProposals(docIdSnap));
+                      }
+                    } catch (err) {
+                      reportError(err);
+                      throw err;
+                    }
                   }}
                   onDelete={async (id) => {
                     if (!api || !activeDocId) return;
-                    await api.deleteProposal(activeDocId, id);
-                    setProposals(await api.listProposals(activeDocId));
+                    const docIdSnap = activeDocId;
+                    try {
+                      await api.deleteProposal(docIdSnap, id);
+                      if (activeDocIdRef.current === docIdSnap) {
+                        setProposals(await api.listProposals(docIdSnap));
+                      }
+                    } catch (err) {
+                      reportError(err);
+                    }
                   }}
                   onPost={async (id) => {
                     if (!api || !activeDocId) return;
+                    const docIdSnap = activeDocId;
                     try {
-                      await api.postProposal(activeDocId, id);
-                      setStatus({ text: 'Posted to Google Docs.', tone: 'ok' });
+                      await api.postProposal(docIdSnap, id);
+                      if (activeDocIdRef.current === docIdSnap) {
+                        setStatus({ text: 'Posted to Google Docs.', tone: 'ok' });
+                      }
                     } catch (err) {
-                      setStatus({
-                        text: err instanceof Error ? err.message : String(err),
-                        tone: 'error',
-                      });
+                      if (activeDocIdRef.current === docIdSnap) reportError(err);
                     }
-                    setProposals(await api.listProposals(activeDocId));
+                    try {
+                      if (activeDocIdRef.current === docIdSnap) {
+                        setProposals(await api.listProposals(docIdSnap));
+                      }
+                    } catch {
+                      // Status already reported above.
+                    }
                   }}
                 />
               </>

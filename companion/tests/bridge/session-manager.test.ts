@@ -94,27 +94,71 @@ describe('SessionManager', () => {
     expect(calls[3]!.sessionId).not.toBe(resetSessionId);
   });
 
-  it('forks per comment thread from the Doc base session and caches thread fork IDs', async () => {
+  it('forks per comment thread from the Doc base session and caches real returned fork IDs', async () => {
     const calls: HarnessRunArgs[] = [];
     const manager = new SessionManager({
       runner: async (args) => {
         calls.push(args);
-        return JSON.stringify({ reply: 'Tightened.', suggestion: null });
+        if (args.fork) {
+          return {
+            output: JSON.stringify({ reply: 'Tightened.', suggestion: null }),
+            sessionId: 'real-fork-id-99',
+          };
+        }
+        return {
+          output: JSON.stringify({ reply: 'Seeded.', suggestion: null, proposals: [] }),
+          sessionId: args.sessionId,
+        };
       },
     });
     const model = makeModel('r1', ['One paragraph']);
 
+    // C3: uninitialized base session must seed first (fork: false), then fork (fork: true).
     await manager.runThreadFork(model, identity, 'thread-A', 'Tighten this');
-    expect(calls[0]!.fork).toBe(true);
-    const baseSessionId = calls[0]!.sessionId;
+    expect(calls.length).toBe(2);
+    expect(calls[0]!.fork).toBe(false);
+    expect(calls[1]!.fork).toBe(true);
+    expect(calls[1]!.sessionId).toBe(calls[0]!.sessionId);
 
+    // Follow-up reuses the REAL returned fork ID, not a fabricated ses_fork_... string.
     await manager.runThreadFork(model, identity, 'thread-A', 'Follow up');
-    expect(calls[1]!.fork).toBe(false);
-    expect(calls[1]!.sessionId).not.toBe(baseSessionId);
+    expect(calls[2]!.fork).toBe(false);
+    expect(calls[2]!.sessionId).toBe('real-fork-id-99');
 
     expect(manager.listSessions(model.documentId)[0]?.forkCount).toBe(1);
     expect(manager.stopSession(model.documentId, identity.id)).toBe(true);
     expect(manager.listSessions(model.documentId)).toEqual([]);
+  });
+
+  it('C3 & I7: preserves revision watermark on failed turns, isolates per-fork diffs, and builds valid Claude CLI args', async () => {
+    let failOnce = true;
+    const calls: HarnessRunArgs[] = [];
+    const manager = new SessionManager({
+      runner: async (args) => {
+        calls.push(args);
+        if (failOnce && calls.length === 2) {
+          failOnce = false;
+          throw new Error('transient crash');
+        }
+        return JSON.stringify({ proposals: [], reply: 'ok', suggestion: null });
+      },
+    });
+
+    const m1 = makeModel('r1', ['P1', 'P2', 'P3', 'P4']);
+    await manager.runTurn(m1, identity, 'First');
+
+    const m2 = makeModel('r2', ['P1', 'P2 changed', 'P3', 'P4']);
+    await expect(manager.runTurn(m2, identity, 'Will fail')).rejects.toThrow('transient crash');
+    // Retry must STILL receive the P2 diff because watermark was not committed on failure.
+    await manager.runTurn(m2, identity, 'Retry');
+    expect(calls[2]!.prompt).toContain('P2 changed');
+
+    const { buildClaudeCliArgs } = await import('../../src/bridge/session-manager.js');
+    const firstArgs = buildClaudeCliArgs('hello', '550e8400-e29b-41d4-a716-446655440000', false);
+    expect(firstArgs).toContain('--session-id');
+    expect(firstArgs).not.toContain('--resume');
+    const secondArgs = buildClaudeCliArgs('next', '550e8400-e29b-41d4-a716-446655440000', true);
+    expect(secondArgs).toContain('--resume');
   });
 
   it('strips ANSI escape sequences and unwraps fenced JSON', () => {

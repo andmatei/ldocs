@@ -60,6 +60,7 @@ const addProposalSchema = z.object({
 });
 
 const patchProposalSchema = z.object({
+  kind: z.enum(['comment', 'suggestion']).optional(),
   quote: z.string().min(1).optional(),
   body: z.string().min(1).optional(),
   replace: z.string().optional(),
@@ -213,6 +214,26 @@ export async function buildBridgeServer(deps: BridgeServerDeps): Promise<Fastify
     };
   });
 
+  app.get('/api/v1/docs/:docId/outline', async (req) => {
+    const { docId } = req.params as { docId: string };
+    const model = await loadDoc(docId, false);
+    const sections = chunkByHeadings(model);
+    return {
+      documentId: model.documentId,
+      title: model.title,
+      revisionId: model.revisionId,
+      openCommentCount: model.openComments.length,
+      sections: sections.map((s) => ({
+        sectionId: s.sectionId,
+        tabId: s.tabId,
+        tabTitle: s.tabTitle,
+        heading: s.heading,
+        level: s.level,
+        charCount: s.charCount,
+      })),
+    };
+  });
+
   app.get('/api/v1/docs/:docId/sections/:sectionId', async (req, reply) => {
     const { docId, sectionId } = req.params as { docId: string; sectionId: string };
     const model = await loadDoc(docId, false);
@@ -314,11 +335,12 @@ export async function buildBridgeServer(deps: BridgeServerDeps): Promise<Fastify
         kind,
         tabId: anchor.tabId ?? p.tabId,
         quote: p.quote,
-        contextBefore: p.contextBefore,
-        contextAfter: p.contextAfter,
+        contextBefore: p.contextBefore ?? anchor.contextBefore,
+        contextAfter: p.contextAfter ?? anchor.contextAfter,
         body: p.body,
         replace: kind === 'suggestion' ? p.replace : undefined,
         anchorStatus: anchor.status,
+        overlapsOpaque: anchor.overlapsOpaque,
       });
       staged.push(item);
     }
@@ -337,7 +359,9 @@ export async function buildBridgeServer(deps: BridgeServerDeps): Promise<Fastify
     const { docId } = req.params as { docId: string };
     const parsed = addProposalSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.message });
-    const identity = await deps.store.getIdentity(parsed.data.agentId);
+    const identity =
+      (await deps.store.findIdentityByIdOrHandle(parsed.data.agentId)) ??
+      (await deps.store.findIdentityByIdOrHandle(parsed.data.handle));
     const effectiveMode = identity?.mode ?? parsed.data.mode ?? 'reviewer';
     const modeCheck = checkIdentityMode(effectiveMode, parsed.data.kind);
     if (!modeCheck.allowed) return reply.code(403).send({ error: modeCheck.reason });
@@ -360,11 +384,12 @@ export async function buildBridgeServer(deps: BridgeServerDeps): Promise<Fastify
       kind: parsed.data.kind,
       tabId: anchor.tabId ?? parsed.data.tabId,
       quote: parsed.data.quote,
-      contextBefore: parsed.data.contextBefore,
-      contextAfter: parsed.data.contextAfter,
+      contextBefore: parsed.data.contextBefore ?? anchor.contextBefore,
+      contextAfter: parsed.data.contextAfter ?? anchor.contextAfter,
       body: parsed.data.body,
       replace: parsed.data.replace,
       anchorStatus: anchor.status,
+      overlapsOpaque: anchor.overlapsOpaque,
     });
     emitEvent('proposals', { docId, proposals: await deps.store.listProposals(docId) });
     return reply.code(201).send({ proposal });
@@ -374,14 +399,32 @@ export async function buildBridgeServer(deps: BridgeServerDeps): Promise<Fastify
     const { docId, id } = req.params as { docId: string; id: string };
     const parsed = patchProposalSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.message });
-    const patch: Partial<Pick<StagedProposal, 'quote' | 'body' | 'replace'>> = {};
-    if (parsed.data.quote !== undefined) patch.quote = parsed.data.quote;
-    if (parsed.data.body !== undefined) patch.body = parsed.data.body;
-    if (parsed.data.replace !== undefined) patch.replace = parsed.data.replace;
-    const updated = await deps.store.updateProposal(docId, id, patch);
-    if (!updated) return reply.code(404).send({ error: 'Proposal not found' });
-    emitEvent('proposals', { docId, proposals: await deps.store.listProposals(docId) });
-    return { proposal: updated };
+    return withDocLock(docId, async () => {
+      const existing = (await deps.store.listProposals(docId)).find((p) => p.id === id);
+      if (!existing) return reply.code(404).send({ error: 'Proposal not found' });
+      if (
+        existing.status === 'posted' ||
+        existing.status === 'posting' ||
+        existing.status === 'needs_verification'
+      ) {
+        return reply.code(409).send({
+          error: `Cannot edit proposal in status "${existing.status}"`,
+          proposal: existing,
+        });
+      }
+      const patch: Partial<Pick<StagedProposal, 'kind' | 'quote' | 'body' | 'replace' | 'error'>> =
+        {};
+      if (parsed.data.kind !== undefined) {
+        patch.kind = parsed.data.kind;
+        patch.error = undefined;
+      }
+      if (parsed.data.quote !== undefined) patch.quote = parsed.data.quote;
+      if (parsed.data.body !== undefined) patch.body = parsed.data.body;
+      if (parsed.data.replace !== undefined) patch.replace = parsed.data.replace;
+      const updated = await deps.store.updateProposal(docId, id, patch);
+      emitEvent('proposals', { docId, proposals: await deps.store.listProposals(docId) });
+      return { proposal: updated };
+    });
   });
 
   app.delete('/api/v1/docs/:docId/proposals/:id', async (req, reply) => {
@@ -410,7 +453,9 @@ export async function buildBridgeServer(deps: BridgeServerDeps): Promise<Fastify
         });
       }
 
-      const identity = await deps.store.getIdentity(item.agentId);
+      const identity =
+        (await deps.store.findIdentityByIdOrHandle(item.agentId)) ??
+        (await deps.store.findIdentityByIdOrHandle(item.handle));
       const textPrefix = identity?.commentPrefix ? `[${item.handle}] ` : '';
 
       const freshModel = await loadDoc(docId, true);
@@ -424,6 +469,7 @@ export async function buildBridgeServer(deps: BridgeServerDeps): Promise<Fastify
       if (anchor.status === 'ambiguous' || anchor.status === 'orphaned') {
         const drifted = await deps.store.updateProposal(docId, id, {
           anchorStatus: anchor.status,
+          overlapsOpaque: false,
           error: `Anchor ${anchor.status} (${anchor.candidateCount} matches) on latest revision`,
         });
         emitEvent('proposals', { docId, proposals: await deps.store.listProposals(docId) });
@@ -433,6 +479,7 @@ export async function buildBridgeServer(deps: BridgeServerDeps): Promise<Fastify
       if (item.kind === 'suggestion' && anchor.overlapsOpaque) {
         const blocked = await deps.store.updateProposal(docId, id, {
           anchorStatus: anchor.status,
+          overlapsOpaque: true,
           error:
             'Quote overlaps a smart chip or open suggestion; post as an anchored comment instead.',
         });
@@ -447,12 +494,13 @@ export async function buildBridgeServer(deps: BridgeServerDeps): Promise<Fastify
           if (!item.replace?.trim()) {
             throw new Error('Suggestion requires replacement text');
           }
+          const matchedText = anchor.matchedText ?? item.quote.trim();
           const res = await deps.docs.applySuggestion(docId, {
             tabId: anchor.tabId!,
             startIndex: anchor.startIndex!,
             endIndex: anchor.endIndex!,
-            oldText: item.quote,
-            newText: item.replace,
+            oldText: matchedText,
+            newText: item.replace.trim(),
             requiredRevisionId: freshModel.revisionId,
           });
           const done = await deps.store.updateProposal(docId, id, {

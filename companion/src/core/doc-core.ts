@@ -7,19 +7,25 @@ import type {
   TextRunMap,
 } from './types.js';
 
+interface RawSuggestedMeta {
+  suggestedInsertionIds?: string[];
+  suggestedDeletionIds?: string[];
+}
+
 interface RawElement {
   startIndex?: number;
   endIndex?: number;
-  textRun?: {
-    content?: string;
-    suggestedInsertionIds?: string[];
-    suggestedDeletionIds?: string[];
-  };
-  person?: { personProperties?: { name?: string } };
-  dateElement?: { dateElementProperties?: { displayText?: string } };
-  richLink?: { richLinkProperties?: { title?: string } };
-  inlineObjectElement?: unknown;
-  footnoteReference?: unknown;
+  textRun?: RawSuggestedMeta & { content?: string };
+  person?: RawSuggestedMeta & { personProperties?: { name?: string } };
+  dateElement?: RawSuggestedMeta & { dateElementProperties?: { displayText?: string } };
+  richLink?: RawSuggestedMeta & { richLinkProperties?: { title?: string } };
+  inlineObjectElement?: RawSuggestedMeta;
+  footnoteReference?: RawSuggestedMeta;
+  equation?: RawSuggestedMeta;
+  horizontalRule?: RawSuggestedMeta;
+  columnBreak?: RawSuggestedMeta;
+  pageBreak?: RawSuggestedMeta;
+  autoText?: RawSuggestedMeta;
 }
 
 interface RawStructuralElement {
@@ -123,13 +129,38 @@ export function extractDocModel(rawDoc: unknown): DocModel {
         let hasSuggestion = false;
 
         for (const el of item.paragraph.elements ?? []) {
-          const isDel = Boolean(el.textRun?.suggestedDeletionIds?.length);
-          const isIns = Boolean(el.textRun?.suggestedInsertionIds?.length);
+          const meta =
+            el.textRun ??
+            el.person ??
+            el.dateElement ??
+            el.richLink ??
+            el.inlineObjectElement ??
+            el.footnoteReference ??
+            el.equation ??
+            el.horizontalRule ??
+            el.columnBreak ??
+            el.pageBreak ??
+            el.autoText;
+          const isDel = Boolean(meta?.suggestedDeletionIds?.length);
+          const isIns = Boolean(meta?.suggestedInsertionIds?.length);
           if (isDel || isIns) hasSuggestion = true;
           const text = elementText(el);
-          if (!isDel && text) {
-            const docStart = el.startIndex ?? 0;
-            const docEnd = el.endIndex ?? docStart + text.length;
+          const docStart = el.startIndex ?? 0;
+          const docEnd = el.endIndex ?? docStart + text.length;
+
+          if (isDel || !text) {
+            // Preserve zero-length sentinel run so anchors.ts detects deleted/unhandled ranges inside quotes.
+            if (docEnd > docStart) {
+              runs.push({
+                cleanStart: cleanText.length,
+                docStart,
+                docEnd,
+                text: '',
+                opaque: !el.textRun || !text,
+                hasSuggestion: isDel || isIns,
+              });
+            }
+          } else {
             runs.push({
               cleanStart: cleanText.length,
               docStart,

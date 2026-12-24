@@ -8,13 +8,14 @@ import type { TokenProvider } from './auth.js';
 
 const DOCS_BASE = 'https://docs.googleapis.com/v1/documents';
 const DRIVE_BASE = 'https://www.googleapis.com/drive/v3/files';
+const REQUEST_TIMEOUT_MS = 30_000;
 
 export class PartialWriteError extends Error {
   readonly needsVerification = true;
   readonly commentUpdateState: string;
 
-  constructor(message: string, commentUpdateState: string) {
-    super(message);
+  constructor(message: string, commentUpdateState: string, options?: { cause?: unknown }) {
+    super(message, options);
     this.name = 'PartialWriteError';
     this.commentUpdateState = commentUpdateState;
   }
@@ -53,18 +54,36 @@ export class GoogleDocsClient {
 
   private async request<T>(
     url: string,
-    options: { method?: 'GET' | 'POST'; body?: unknown } = {},
+    options: { method?: 'GET' | 'POST'; body?: unknown; isWrite?: boolean } = {},
     retried = false,
   ): Promise<T> {
     const token = await this.tokens.getAccessToken(retried);
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-    const init: RequestInit = { method: options.method ?? 'GET', headers };
+    const init: RequestInit = {
+      method: options.method ?? 'GET',
+      headers,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    };
     if (options.body !== undefined) {
       headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(options.body);
     }
 
-    const res = await this.fetchImpl(url, init);
+    let res: Response;
+    try {
+      res = await this.fetchImpl(url, init);
+    } catch (err) {
+      if (options.isWrite) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new PartialWriteError(
+          `Ambiguous write failure (${msg}); verify in Google Docs before retrying`,
+          'NETWORK_AMBIGUOUS',
+          { cause: err },
+        );
+      }
+      throw err;
+    }
+
     if (res.status === 401 && !retried) {
       return this.request<T>(url, options, true);
     }
@@ -80,6 +99,12 @@ export class GoogleDocsClient {
     if (!res.ok) {
       const errObj = (json as { error?: { message?: string } })?.error;
       const msg = errObj?.message ?? text.slice(0, 300);
+      if (options.isWrite && res.status >= 500) {
+        throw new PartialWriteError(
+          `Google API ${res.status} (${msg}); verify in Google Docs before retrying`,
+          `HTTP_${res.status}`,
+        );
+      }
       const err = new Error(`Google API ${res.status}: ${msg}`) as Error & { statusCode?: number };
       err.statusCode = res.status;
       throw err;
@@ -102,20 +127,41 @@ export class GoogleDocsClient {
 
   async listDriveComments(docId: string, modifiedAfter?: string): Promise<DriveCommentSummary[]> {
     const id = encodeURIComponent(docId);
-    const params = new URLSearchParams({
-      includeDeleted: 'false',
-      pageSize: '100',
-      fields: 'comments(id,resolved,content,modifiedTime,replies(id,content,modifiedTime))',
-    });
-    if (modifiedAfter) params.set('startModifiedTime', modifiedAfter);
-    const res = await this.request<{ comments?: DriveCommentSummary[] }>(
-      `${DRIVE_BASE}/${id}/comments?${params.toString()}`,
-    );
-    return res.comments ?? [];
+    const all: DriveCommentSummary[] = [];
+    let pageToken: string | undefined;
+
+    for (let page = 0; page < 20; page += 1) {
+      const params = new URLSearchParams({
+        includeDeleted: 'false',
+        pageSize: '100',
+        fields:
+          'nextPageToken,comments(id,resolved,content,modifiedTime,replies(id,content,modifiedTime))',
+      });
+      if (modifiedAfter) params.set('startModifiedTime', modifiedAfter);
+      if (pageToken) params.set('pageToken', pageToken);
+
+      const res = await this.request<{ comments?: DriveCommentSummary[]; nextPageToken?: string }>(
+        `${DRIVE_BASE}/${id}/comments?${params.toString()}`,
+      );
+      all.push(...(res.comments ?? []));
+      if (!res.nextPageToken) break;
+      pageToken = res.nextPageToken;
+    }
+    return all;
   }
 
-  private assertCommentSaved(res: BatchUpdateResponse, context: string): void {
+  private assertCommentSaved(
+    res: BatchUpdateResponse,
+    context: string,
+    requireState = false,
+  ): void {
     const state = res.commentUpdateState;
+    if (requireState && state !== 'ALL_SAVED') {
+      throw new PartialWriteError(
+        `${context}: commentUpdateState=${state ?? 'MISSING'}`,
+        state ?? 'MISSING',
+      );
+    }
     if (state && state !== 'ALL_SAVED') {
       throw new PartialWriteError(`${context}: commentUpdateState=${state}`, state);
     }
@@ -141,9 +187,10 @@ export class GoogleDocsClient {
     const res = await this.request<BatchUpdateResponse>(`${DOCS_BASE}/${id}:batchUpdate`, {
       method: 'POST',
       body,
+      isWrite: true,
     });
-    this.assertCommentSaved(res, 'insertComment partial failure');
     const commentId = res.replies?.[0]?.insertComment?.commentThread?.commentId ?? null;
+    this.assertCommentSaved(res, 'insertComment partial failure', commentId === null);
     return { commentId, revisionId: res.revisionId ?? '' };
   }
 
@@ -155,6 +202,7 @@ export class GoogleDocsClient {
     const res = await this.request<BatchUpdateResponse>(`${DOCS_BASE}/${id}:batchUpdate`, {
       method: 'POST',
       body: { requests: [compileReplyRequest(input)] },
+      isWrite: true,
     });
     this.assertCommentSaved(res, 'addCommentReply partial failure');
     const r0 = res.replies?.[0]?.addCommentReply;
@@ -170,6 +218,7 @@ export class GoogleDocsClient {
     const res = await this.request<BatchUpdateResponse>(`${DOCS_BASE}/${id}:batchUpdate`, {
       method: 'POST',
       body: { requests: [compileUpdatePostRequest(input)] },
+      isWrite: true,
     });
     this.assertCommentSaved(res, 'updateCommentPost partial failure');
   }
@@ -194,8 +243,9 @@ export class GoogleDocsClient {
     const res = await this.request<BatchUpdateResponse>(`${DOCS_BASE}/${id}:batchUpdate`, {
       method: 'POST',
       body: { requests, writeControl },
+      isWrite: true,
     });
-    this.assertCommentSaved(res, 'SUGGEST partial failure');
+    this.assertCommentSaved(res, 'SUGGEST partial failure', true);
     const ids = (res.suggestionResponses ?? []).flatMap((r) => [
       ...(r.createdSuggestionIds ?? []),
       ...(r.updatedSummarySuggestionIds ?? []),

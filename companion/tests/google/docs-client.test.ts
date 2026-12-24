@@ -149,4 +149,50 @@ describe('GoogleDocsClient', () => {
     await client.getDocument('doc1');
     expect(attempts).toBe(2);
   });
+
+  it('I3 & I5: wraps 5xx/network batchUpdate failures and missing commentUpdateState in PartialWriteError, and paginates Drive comments', async () => {
+    const netFailFetch: typeof fetch = async () => {
+      throw new Error('socket hang up');
+    };
+    const c1 = new GoogleDocsClient(fakeProvider(), netFailFetch);
+    await expect(
+      c1.applySuggestion('doc1', {
+        tabId: 't.0',
+        startIndex: 1,
+        endIndex: 5,
+        oldText: 'abcd',
+        newText: 'wxyz',
+        requiredRevisionId: 'r1',
+      }),
+    ).rejects.toBeInstanceOf(PartialWriteError);
+
+    const status503Fetch: typeof fetch = async () => new Response('unavailable', { status: 503 });
+    const c2 = new GoogleDocsClient(fakeProvider(), status503Fetch);
+    await expect(
+      c2.insertComment('doc1', { tabId: 't.0', startIndex: 1, endIndex: 5, content: 'hi' }),
+    ).rejects.toBeInstanceOf(PartialWriteError);
+
+    const emptyReplyFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({}), { status: 200 });
+    const c3 = new GoogleDocsClient(fakeProvider(), emptyReplyFetch);
+    await expect(
+      c3.insertComment('doc1', { tabId: 't.0', startIndex: 1, endIndex: 5, content: 'hi' }),
+    ).rejects.toBeInstanceOf(PartialWriteError);
+
+    let page = 0;
+    const pagedFetch: typeof fetch = async (input) => {
+      page += 1;
+      const url = String(input);
+      if (page === 1) {
+        return new Response(JSON.stringify({ comments: [{ id: 'c1' }], nextPageToken: 'tok-p2' }), {
+          status: 200,
+        });
+      }
+      expect(url).toContain('pageToken=tok-p2');
+      return new Response(JSON.stringify({ comments: [{ id: 'c2' }] }), { status: 200 });
+    };
+    const c4 = new GoogleDocsClient(fakeProvider(), pagedFetch);
+    const all = await c4.listDriveComments('doc1');
+    expect(all.map((x) => x.id)).toEqual(['c1', 'c2']);
+  });
 });

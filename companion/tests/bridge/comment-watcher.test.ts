@@ -168,4 +168,124 @@ describe('CommentWatcher', () => {
     await watcher.pollDocOnce(docId);
     expect(updates[0]).toContain('⚠️ [opencode] Failed: CLI crashed');
   });
+
+  it('I4 & I5: routes hyphenated @opencode-2 correctly, skips pre-existing comments on enable, and passes context on duplicate quotes', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ldocs-watch-'));
+    const store = await CompanionStore.open(dir);
+    await store.upsertIdentity({
+      handle: 'opencode-2',
+      displayName: 'OpenCode Two',
+      harness: 'opencode',
+      mode: 'suggestion',
+      tags: [],
+    });
+
+    const suggested: Array<{ startIndex: number; endIndex: number }> = [];
+    const replies: string[] = [];
+    let seenModifiedAfter: string | undefined;
+
+    const dupDoc = {
+      documentId: docId,
+      title: 'Dup Doc',
+      revisionId: 'r1',
+      tabs: [
+        {
+          tabProperties: { tabId: 't.0', title: 'Main' },
+          documentTab: {
+            body: {
+              content: [
+                {
+                  startIndex: 1,
+                  endIndex: 35,
+                  paragraph: {
+                    paragraphStyle: { namedStyleType: 'NORMAL_TEXT' },
+                    elements: [
+                      {
+                        startIndex: 1,
+                        endIndex: 35,
+                        textRun: { content: 'Alpha uses repeated phrase here.\n' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  startIndex: 40,
+                  endIndex: 75,
+                  paragraph: {
+                    paragraphStyle: { namedStyleType: 'NORMAL_TEXT' },
+                    elements: [
+                      {
+                        startIndex: 40,
+                        endIndex: 75,
+                        textRun: { content: 'Beta uses repeated phrase there.\n' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+            commentAnchors: { a1: { ranges: [{ startIndex: 50, endIndex: 65 }] } },
+          },
+        },
+      ],
+      comments: [
+        {
+          commentId: 'c-dup',
+          status: 'OPEN',
+          plainTextQuote: 'repeated phrase',
+          anchorId: 'a1',
+          headPost: {
+            postId: 'p1',
+            content: '@opencode-2 tighten',
+            author: { displayName: 'Ada', me: true },
+          },
+          replies: [],
+        },
+      ],
+    };
+
+    const fakeDocs = {
+      listDriveComments: async (
+        _id: string,
+        modifiedAfter?: string,
+      ): Promise<DriveCommentSummary[]> => {
+        seenModifiedAfter = modifiedAfter;
+        return [
+          {
+            id: 'c-dup',
+            resolved: false,
+            content: '@opencode-2 tighten',
+            modifiedTime: '2099-01-01T00:00:00.000Z',
+            replies: [],
+          },
+        ];
+      },
+      getDocument: async () => dupDoc,
+      addCommentReply: async (_id: string, input: { content?: string }) => {
+        replies.push(input.content ?? '');
+        return { postId: 'ack-2' };
+      },
+      applySuggestion: async (_id: string, input: { startIndex: number; endIndex: number }) => {
+        suggested.push({ startIndex: input.startIndex, endIndex: input.endIndex });
+        return { suggestionIds: ['s-2'], revisionId: 'r2' };
+      },
+      updateCommentPost: async (_id: string, input: { content: string }) => {
+        replies.push(input.content);
+      },
+    } as unknown as GoogleDocsClient;
+
+    const sessions = new SessionManager({
+      runner: async () =>
+        JSON.stringify({ reply: 'Done.', suggestion: { replace: 'clear phrase' } }),
+    });
+
+    const watcher = new CommentWatcher({ docs: fakeDocs, store, sessions, intervalMs: 60_000 });
+    watcher.enable(docId);
+    await watcher.pollDocOnce(docId);
+    watcher.stopAll();
+
+    expect(seenModifiedAfter).toBeTruthy();
+    expect(replies[0]).toBe('👀 [opencode-2] Working…');
+    expect(suggested).toEqual([{ startIndex: 50, endIndex: 65 }]);
+  });
 });

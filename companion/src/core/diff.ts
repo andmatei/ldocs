@@ -9,6 +9,11 @@ export function compileSuggestionRequests(input: {
   if (startIndex >= endIndex) {
     throw new Error('Invalid suggestion range: startIndex must be < endIndex');
   }
+  if (endIndex - startIndex !== oldText.length) {
+    throw new Error(
+      `Suggestion range span (${endIndex - startIndex}) does not match oldText UTF-16 length (${oldText.length})`,
+    );
+  }
   if (oldText === newText) {
     throw new Error('Replacement makes no change');
   }

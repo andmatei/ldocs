@@ -24,8 +24,7 @@ function createHttpBridgeClient(baseUrl: string, secret: string): McpBridgeClien
           '/api/v1/docs/open',
         )
       ).docs,
-    getOutline: async (docId) =>
-      req('/api/v1/docs/open', { method: 'POST', body: JSON.stringify({ url: docId }) }),
+    getOutline: async (docId) => req(`/api/v1/docs/${encodeURIComponent(docId)}/outline`),
     readSection: async (docId, sectionId) =>
       req(`/api/v1/docs/${encodeURIComponent(docId)}/sections/${encodeURIComponent(sectionId)}`),
     searchDoc: async (docId, query) =>
@@ -55,12 +54,15 @@ async function main() {
   }
 
   const handle = process.env['LDOCS_COMPANION_AGENT'] ?? 'opencode';
+  const stored = await store.findIdentityByIdOrHandle(handle);
   const modeEnv = process.env['LDOCS_COMPANION_MODE'];
-  const mode: AgentMode = modeEnv === 'reviewer' ? 'reviewer' : 'suggestion';
+  const mode: AgentMode =
+    modeEnv === 'reviewer' || modeEnv === 'suggestion' ? modeEnv : (stored?.mode ?? 'reviewer');
   const baseUrl = `http://127.0.0.1:${install.port}`;
 
   const { server } = buildDocsMcpServer(createHttpBridgeClient(baseUrl, install.secret), {
-    agentHandle: handle,
+    agentId: stored?.id ?? handle,
+    agentHandle: stored?.handle ?? handle,
     mode,
   });
 

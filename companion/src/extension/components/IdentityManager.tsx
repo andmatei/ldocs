@@ -4,7 +4,7 @@ import type { SaveIdentityPayload } from '../api.js';
 
 interface Props {
   identities: AgentIdentity[];
-  onSave: (payload: SaveIdentityPayload) => Promise<void>;
+  onSave: (payload: SaveIdentityPayload) => Promise<boolean>;
   onDelete: (id: string) => Promise<void>;
 }
 
@@ -55,8 +55,8 @@ export function IdentityManager({ identities, onSave, onDelete }: Props) {
         .split(',')
         .map((t) => t.trim())
         .filter(Boolean);
-      await onSave({ ...draft, tags });
-      resetForm();
+      const ok = await onSave({ ...draft, tags });
+      if (ok) resetForm();
     } finally {
       setSaving(false);
     }

@@ -37,6 +37,7 @@ export interface StagedProposal extends ProposalV1 {
   createdAt: string;
   postedAt?: string | undefined;
   anchorStatus?: AnchorStatus | undefined;
+  overlapsOpaque?: boolean | undefined;
   error?: string | undefined;
   remoteIds?: string[] | undefined;
 }
@@ -106,6 +107,9 @@ export interface AnchorResolution {
   startIndex?: number | undefined;
   endIndex?: number | undefined;
   pid?: string | undefined;
+  matchedText?: string | undefined;
+  contextBefore?: string | undefined;
+  contextAfter?: string | undefined;
   overlapsOpaque: boolean;
 }
 

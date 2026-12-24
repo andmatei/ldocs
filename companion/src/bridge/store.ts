@@ -12,6 +12,21 @@ export interface InstallRecord {
 
 export type UpsertIdentityInput = Omit<AgentIdentity, 'id' | 'kind'> & { id?: string | undefined };
 export type NewProposalInput = Omit<StagedProposal, 'id' | 'status' | 'createdAt'>;
+export type ProposalPatch = Partial<
+  Pick<
+    StagedProposal,
+    | 'kind'
+    | 'quote'
+    | 'body'
+    | 'replace'
+    | 'status'
+    | 'postedAt'
+    | 'anchorStatus'
+    | 'overlapsOpaque'
+    | 'error'
+    | 'remoteIds'
+  >
+>;
 
 export function defaultDataDir(env: NodeJS.ProcessEnv = process.env): string {
   if (env['LDOCS_COMPANION_DATA']) return env['LDOCS_COMPANION_DATA'];
@@ -60,9 +75,27 @@ const DEFAULT_IDENTITIES: AgentIdentity[] = [
 
 export class CompanionStore {
   readonly dataDir: string;
+  private readonly fileLocks = new Map<string, Promise<unknown>>();
 
   private constructor(dataDir: string) {
     this.dataDir = dataDir;
+  }
+
+  private async withFileLock<T>(path: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.fileLocks.get(path) ?? Promise.resolve();
+    let release!: () => void;
+    const next = new Promise<void>((r) => {
+      release = r;
+    });
+    const chained = prev.then(() => next);
+    this.fileLocks.set(path, chained);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.fileLocks.get(path) === chained) this.fileLocks.delete(path);
+    }
   }
 
   static async open(dataDir: string = defaultDataDir()): Promise<CompanionStore> {
@@ -101,17 +134,20 @@ export class CompanionStore {
   }
 
   async ensureInstall(port: number): Promise<InstallRecord> {
-    const existing = await this.readInstall();
-    const record: InstallRecord = {
-      schemaVersion: 1,
-      secret:
-        existing?.secret && /^[0-9a-f]{64}$/.test(existing.secret)
-          ? existing.secret
-          : randomBytes(32).toString('hex'),
-      port,
-    };
-    await writeJsonAtomic(this.installPath(), record);
-    return record;
+    const path = this.installPath();
+    return this.withFileLock(path, async () => {
+      const existing = await readJsonOptional<InstallRecord>(path);
+      const record: InstallRecord = {
+        schemaVersion: 1,
+        secret:
+          existing?.secret && /^[0-9a-f]{64}$/.test(existing.secret)
+            ? existing.secret
+            : randomBytes(32).toString('hex'),
+        port,
+      };
+      await writeJsonAtomic(path, record);
+      return record;
+    });
   }
 
   async listIdentities(): Promise<AgentIdentity[]> {
@@ -125,46 +161,60 @@ export class CompanionStore {
     return (await this.listIdentities()).find((i) => i.id === id);
   }
 
-  async upsertIdentity(input: UpsertIdentityInput): Promise<AgentIdentity> {
-    const handle = input.handle.replace(/^@+/, '').trim();
-    if (!handle || !/^[a-zA-Z0-9._-]+$/.test(handle)) {
-      throw new Error('Handle must contain only letters, numbers, dots, underscores, or hyphens');
-    }
-    const list = await this.listIdentities();
-    const id = input.id?.trim() || randomUUID();
-    const dup = list.find(
-      (item) => item.id !== id && item.handle.toLowerCase() === handle.toLowerCase(),
+  async findIdentityByIdOrHandle(idOrHandle: string): Promise<AgentIdentity | undefined> {
+    const cleaned = idOrHandle.replace(/^@+/, '').trim().toLowerCase();
+    if (!cleaned) return undefined;
+    return (await this.listIdentities()).find(
+      (i) => i.id === idOrHandle || i.handle.toLowerCase() === cleaned,
     );
-    if (dup) {
-      throw new Error(`Identity handle "@${handle}" already exists`);
-    }
+  }
 
-    const record: AgentIdentity = {
-      id,
-      handle,
-      displayName: input.displayName.trim() || handle,
-      kind: 'local',
-      harness: input.harness,
-      command: input.command?.trim() || undefined,
-      mode: input.mode,
-      tags: input.tags.map((t) => t.trim()).filter(Boolean),
-      systemPrompt: input.systemPrompt?.trim() || undefined,
-      commentPrefix: Boolean(input.commentPrefix),
-    };
+  async upsertIdentity(input: UpsertIdentityInput): Promise<AgentIdentity> {
+    const path = this.identitiesPath();
+    return this.withFileLock(path, async () => {
+      const handle = input.handle.replace(/^@+/, '').trim();
+      if (!handle || !/^[a-zA-Z0-9._-]+$/.test(handle)) {
+        throw new Error('Handle must contain only letters, numbers, dots, underscores, or hyphens');
+      }
+      const list = await this.listIdentities();
+      const id = input.id?.trim() || randomUUID();
+      const dup = list.find(
+        (item) => item.id !== id && item.handle.toLowerCase() === handle.toLowerCase(),
+      );
+      if (dup) {
+        throw new Error(`Identity handle "@${handle}" already exists`);
+      }
 
-    const next = list.some((i) => i.id === id)
-      ? list.map((i) => (i.id === id ? record : i))
-      : [...list, record];
-    await writeJsonAtomic(this.identitiesPath(), { schemaVersion: 1, identities: next });
-    return record;
+      const record: AgentIdentity = {
+        id,
+        handle,
+        displayName: input.displayName.trim() || handle,
+        kind: 'local',
+        harness: input.harness,
+        command: input.command?.trim() || undefined,
+        mode: input.mode,
+        tags: input.tags.map((t) => t.trim()).filter(Boolean),
+        systemPrompt: input.systemPrompt?.trim() || undefined,
+        commentPrefix: Boolean(input.commentPrefix),
+      };
+
+      const next = list.some((i) => i.id === id)
+        ? list.map((i) => (i.id === id ? record : i))
+        : [...list, record];
+      await writeJsonAtomic(path, { schemaVersion: 1, identities: next });
+      return record;
+    });
   }
 
   async deleteIdentity(id: string): Promise<boolean> {
-    const list = await this.listIdentities();
-    const next = list.filter((i) => i.id !== id);
-    if (next.length === list.length) return false;
-    await writeJsonAtomic(this.identitiesPath(), { schemaVersion: 1, identities: next });
-    return true;
+    const path = this.identitiesPath();
+    return this.withFileLock(path, async () => {
+      const list = await this.listIdentities();
+      const next = list.filter((i) => i.id !== id);
+      if (next.length === list.length) return false;
+      await writeJsonAtomic(path, { schemaVersion: 1, identities: next });
+      return true;
+    });
   }
 
   async listProposals(docId: string): Promise<StagedProposal[]> {
@@ -175,62 +225,62 @@ export class CompanionStore {
   }
 
   async addProposal(docId: string, input: NewProposalInput): Promise<StagedProposal> {
-    const list = await this.listProposals(docId);
-    const proposal: StagedProposal = {
-      ...input,
-      id: randomUUID(),
-      documentId: docId,
-      status: 'staged',
-      createdAt: new Date().toISOString(),
-    };
-    await writeJsonAtomic(this.proposalsPath(docId), {
-      schemaVersion: 1,
-      proposals: [proposal, ...list],
+    const path = this.proposalsPath(docId);
+    return this.withFileLock(path, async () => {
+      const list = await this.listProposals(docId);
+      const proposal: StagedProposal = {
+        ...input,
+        id: randomUUID(),
+        documentId: docId,
+        status: 'staged',
+        createdAt: new Date().toISOString(),
+      };
+      await writeJsonAtomic(path, {
+        schemaVersion: 1,
+        proposals: [proposal, ...list],
+      });
+      return proposal;
     });
-    return proposal;
   }
 
   async updateProposal(
     docId: string,
     id: string,
-    patch: Partial<
-      Pick<
-        StagedProposal,
-        | 'quote'
-        | 'body'
-        | 'replace'
-        | 'status'
-        | 'postedAt'
-        | 'anchorStatus'
-        | 'error'
-        | 'remoteIds'
-      >
-    >,
+    patch: ProposalPatch,
   ): Promise<StagedProposal | null> {
-    const list = await this.listProposals(docId);
-    let updated: StagedProposal | null = null;
-    const next = list.map((item) => {
-      if (item.id !== id) return item;
-      updated = { ...item, ...patch };
+    const path = this.proposalsPath(docId);
+    return this.withFileLock(path, async () => {
+      const list = await this.listProposals(docId);
+      let updated: StagedProposal | null = null;
+      const next = list.map((item) => {
+        if (item.id !== id) return item;
+        updated = { ...item, ...patch };
+        return updated;
+      });
+      if (!updated) return null;
+      await writeJsonAtomic(path, { schemaVersion: 1, proposals: next });
       return updated;
     });
-    if (!updated) return null;
-    await writeJsonAtomic(this.proposalsPath(docId), { schemaVersion: 1, proposals: next });
-    return updated;
   }
 
   async deleteProposal(docId: string, id: string): Promise<boolean> {
-    const list = await this.listProposals(docId);
-    const next = list.filter((item) => item.id !== id);
-    if (next.length === list.length) return false;
-    await writeJsonAtomic(this.proposalsPath(docId), { schemaVersion: 1, proposals: next });
-    return true;
+    const path = this.proposalsPath(docId);
+    return this.withFileLock(path, async () => {
+      const list = await this.listProposals(docId);
+      const next = list.filter((item) => item.id !== id);
+      if (next.length === list.length) return false;
+      await writeJsonAtomic(path, { schemaVersion: 1, proposals: next });
+      return true;
+    });
   }
 
   async setOpenDoc(record: OpenDocRecord): Promise<void> {
-    const list = await this.listOpenDocs();
-    const next = [record, ...list.filter((d) => d.documentId !== record.documentId)].slice(0, 20);
-    await writeJsonAtomic(this.openDocsPath(), { schemaVersion: 1, docs: next });
+    const path = this.openDocsPath();
+    return this.withFileLock(path, async () => {
+      const list = await this.listOpenDocs();
+      const next = [record, ...list.filter((d) => d.documentId !== record.documentId)].slice(0, 20);
+      await writeJsonAtomic(path, { schemaVersion: 1, docs: next });
+    });
   }
 
   async listOpenDocs(): Promise<OpenDocRecord[]> {

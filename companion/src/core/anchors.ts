@@ -41,17 +41,21 @@ export function reanchorQuote(
       const startIndex = cleanOffsetToDocIndex(p.runs, idx, false);
       const endIndex = cleanOffsetToDocIndex(p.runs, idx + quote.length, true);
       if (startIndex !== null && endIndex !== null && startIndex < endIndex) {
-        const overlapsOpaque = p.runs.some(
+        const spanMismatch = endIndex - startIndex !== quote.length;
+        const overlapsRun = p.runs.some(
           (r) => (r.opaque || r.hasSuggestion) && r.docStart < endIndex && r.docEnd > startIndex,
         );
+        // Normalize whitespace BEFORE slicing to CONTEXT_WINDOW so repeated spaces never truncate context.
+        const before = normWs(p.text.slice(0, idx)).slice(-CONTEXT_WINDOW);
+        const after = normWs(p.text.slice(idx + quote.length)).slice(0, CONTEXT_WINDOW);
         candidates.push({
           tabId: p.tabId,
           startIndex,
           endIndex,
           pid: p.pid,
-          before: normWs(p.text.slice(Math.max(0, idx - CONTEXT_WINDOW), idx)),
-          after: normWs(p.text.slice(idx + quote.length, idx + quote.length + CONTEXT_WINDOW)),
-          overlapsOpaque,
+          before,
+          after,
+          overlapsOpaque: spanMismatch || overlapsRun,
         });
       }
       from = idx + 1;
@@ -62,17 +66,21 @@ export function reanchorQuote(
     return { status: 'orphaned', candidateCount: 0, overlapsOpaque: false };
   }
 
+  const buildHit = (status: 'exact' | 'remapped', c: Candidate): AnchorResolution => ({
+    status,
+    candidateCount: 1,
+    tabId: c.tabId,
+    startIndex: c.startIndex,
+    endIndex: c.endIndex,
+    pid: c.pid,
+    matchedText: quote,
+    contextBefore: c.before,
+    contextAfter: c.after,
+    overlapsOpaque: c.overlapsOpaque,
+  });
+
   if (candidates.length === 1) {
-    const c = candidates[0]!;
-    return {
-      status: 'exact',
-      candidateCount: 1,
-      tabId: c.tabId,
-      startIndex: c.startIndex,
-      endIndex: c.endIndex,
-      pid: c.pid,
-      overlapsOpaque: c.overlapsOpaque,
-    };
+    return buildHit('exact', candidates[0]!);
   }
 
   const wantBefore = input.contextBefore ? normWs(input.contextBefore).slice(-CONTEXT_WINDOW) : '';
@@ -81,21 +89,17 @@ export function reanchorQuote(
   if (wantBefore || wantAfter) {
     const matched = candidates.filter((c) => {
       const beforeOk =
-        !wantBefore || c.before.endsWith(wantBefore) || c.before.includes(wantBefore);
-      const afterOk = !wantAfter || c.after.startsWith(wantAfter) || c.after.includes(wantAfter);
+        !wantBefore ||
+        c.before.endsWith(wantBefore) ||
+        (c.before.length > 0 && wantBefore.endsWith(c.before));
+      const afterOk =
+        !wantAfter ||
+        c.after.startsWith(wantAfter) ||
+        (c.after.length > 0 && wantAfter.startsWith(c.after));
       return beforeOk && afterOk;
     });
     if (matched.length === 1) {
-      const c = matched[0]!;
-      return {
-        status: 'remapped',
-        candidateCount: 1,
-        tabId: c.tabId,
-        startIndex: c.startIndex,
-        endIndex: c.endIndex,
-        pid: c.pid,
-        overlapsOpaque: c.overlapsOpaque,
-      };
+      return buildHit('remapped', matched[0]!);
     }
   }
 

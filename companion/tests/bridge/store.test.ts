@@ -86,4 +86,28 @@ describe('CompanionStore', () => {
     });
     expect((await reopened.listOpenDocs())[0]?.title).toBe('Playground');
   });
+
+  it('C4 & I6: serializes concurrent addProposal writes without loss and looks up identities by handle', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ldocs-store-'));
+    const store = await CompanionStore.open(dir);
+    const docId = '17Pw2TC7a3CtOyZgdb2jesRZzNiwyMhDhermqCh2Kjwk';
+
+    await Promise.all(
+      Array.from({ length: 10 }, (_, idx) =>
+        store.addProposal(docId, {
+          documentId: docId,
+          sourceRevisionId: 'r1',
+          agentId: 'a1',
+          handle: 'opencode',
+          kind: 'comment',
+          quote: `q${idx}`,
+          body: `b${idx}`,
+        }),
+      ),
+    );
+    expect((await store.listProposals(docId)).length).toBe(10);
+
+    const byHandle = await store.findIdentityByIdOrHandle('OPENCODE');
+    expect(byHandle?.id).toBe('default-opencode');
+  });
 });

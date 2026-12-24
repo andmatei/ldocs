@@ -42,7 +42,7 @@ export interface BridgeApi {
   updateProposal(
     docId: string,
     id: string,
-    patch: { quote?: string; body?: string; replace?: string },
+    patch: { kind?: 'comment' | 'suggestion'; quote?: string; body?: string; replace?: string },
   ): Promise<StagedProposal>;
   deleteProposal(docId: string, id: string): Promise<void>;
   postProposal(docId: string, id: string): Promise<StagedProposal>;
