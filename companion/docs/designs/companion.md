@@ -1,8 +1,9 @@
 # ldocs Companion
 
 *   **Author:** andmatei
-*   **Status:** Draft
+*   **Status:** Superseded — replaced by `companion/concepts_brief.md` and `companion/docs/designs/2026-12-24-companion-pr1-design.md` (2026-12-24).
 *   **Date:** 2026-11-22
+*   **Revised:** 2026-12-02 — continuous refresh, session connector, task-queue removal; web-platform review findings folded in.
 
 --------------------------------------------------------------------------------
 
@@ -11,8 +12,9 @@
 The ldocs Companion is a local application that lets coding agents work on a
 Google Doc under the engineer's control. The engineer keeps working in Google
 Docs. The companion runs beside it, holds the Google credentials, keeps a
-complete local copy of the document, and connects local CLI agents to that copy
-through one of three permission modes: author, suggestion, or reviewer.
+complete local copy of the document, and connects or spawns local CLI agent
+sessions that work on that copy through one of three permission modes: author,
+suggestion, or reviewer.
 
 The Google Doc is the single source of truth. The companion does not render or
 edit the document itself; Google does. The companion's job is to give agents a
@@ -79,6 +81,10 @@ that Google cannot.
 *   An engineer can pair a Google Doc with the companion and get a complete local
     mirror of it, including nested tabs, headings, paragraphs, lists, tables,
     inline formatting, links, and images.
+*   The mirror refreshes continuously in the background, so reads are seconds
+    old, not hours old.
+*   The engineer can spawn a new agent session or connect a running one from the
+    companion panel, grant it a mode, and see its status and activity.
 *   An agent in reviewer mode can read the whole mirrored document and create
     private comment threads that the engineer sees immediately and other
     collaborators never see.
@@ -103,10 +109,9 @@ that Google cannot.
 *   Writing comments to Google Docs. Google does not render Drive-API comments
     anchored to Docs content, so publishing and replying need a live proof before
     they ship.
-*   Embedded agent chat, or attachment to an agent session the companion did not
-    start.
+*   Embedded agent chat. The agent's own surface renders its conversation; the
+    companion shows status and activity, not the transcript.
 *   Real-time multi-user collaboration inside the companion.
-*   Automatic background polling of Google in the first release.
 *   A document provider other than Google Docs. The reference model is
     Google-shaped for now.
 *   Semantic or vector search over the document. The mirror supports structural
@@ -115,9 +120,10 @@ that Google cannot.
 
 ## Open Questions
 
-*   **Mirror refresh policy**: whether a read may be served past a staleness bound.
-*   **Distribution**: how the daemon and the later Chrome side panel are
-    installed and updated.
+*   **Distribution**: how the daemon and the extension are installed and
+    updated — Chrome Web Store (with its permission review) or enterprise
+    policy install.
+*   **Spawn templates**: which agent CLIs ship as first-class spawn templates.
 *   **Benchmark definition**: the exact task set and the token attribution method,
     if the one-off comparison becomes a maintained harness.
 
@@ -132,26 +138,33 @@ that Google cannot.
     reviewer (comments only). Granted per agent per document. Default mode:
     Reviewer.
 *   **Comments**: private and local in v1. Writing to Google is deferred.
-*   **Tasking**: from the companion panel, through a queue the agent drains. Not
-    from Google comments.
+*   **Tasking**: the assignment rides the session — spawning carries the work,
+    and a connected session is directed in its own surface. No queue in v1; no
+    Google-comment routing.
 *   **Attribution**: all agent work is attributed to the engineer. Agent identity
     is local-only.
 *   **Enforcement**: the daemon holds the token and applies the mode. Agents never
     receive the token.
 *   **Repository**: the companion lives in the `ldocs` repository under
     `companion/`; the own-format editor is parked.
-*   **Transport**: a localhost page first, with the Chrome side panel as a later
-    shell. This reverses the earlier recommendation of native messaging first;
+*   **Transport**: the Chrome extension side panel is the engineer's surface,
+    with the panel UI bundled in the extension; the localhost page remains for
+    development and diagnostics. Authenticated loopback HTTP, no native host;
     see Alternatives.
+*   **Sessions**: the companion spawns agent sessions and connects running ones;
+    the daemon owns spawning and lifecycle, the extension only calls its routes.
+*   **Refresh**: continuous background refresh — a revision check every ~15
+    seconds, a full fetch only when the revision moved. No Google push (Docs has
+    no content webhook; Drive push needs a public endpoint).
 
 ## Critical User Journeys (CUJs)
 
 ### CUJ 1: Review a Doc with an agent
 
 *   **Given**: the companion daemon is running, a Google Doc is paired, and a CLI
-    agent is connected in Reviewer mode.
-*   **When**: the engineer queues a review task for the agent in the panel, and
-    the agent drains the queue.
+    agent session is connected or spawned in Reviewer mode.
+*   **When**: the engineer gives the session its review assignment (in the spawn,
+    or in the agent's own surface).
 *   **Then**: the agent reads the section from the local mirror and creates
     private comments; the engineer sees them immediately in the panel; no
     collaborator sees them; nothing is written to the Doc.
@@ -174,6 +187,15 @@ that Google cannot.
     `requiredRevisionId` set to that revision, and records the action in the audit
     log with the agent's handle. If the revision moved, the write is rejected.
 
+### CUJ 4: Spawn an agent session
+
+*   **Given**: the daemon is running and the companion extension is installed.
+*   **When**: the engineer opens the side panel on a Google Doc and spawns a
+    session from a template.
+*   **Then**: the daemon starts the agent with the MCP shim wired and the handle
+    assigned, the session registers in the chosen mode, appears in the panel, and
+    its actions land in the activity feed.
+
 ## Technical Plan (Architecture)
 
 The companion is a local daemon with three clients: the Google Docs API it drives,
@@ -188,13 +210,14 @@ the credentials, the mirror, the permission modes, and the audit log.
 │        ▲                                                              │
 │        │ Google renders and edits it                                  │
 │                                                                       │
-│  Companion panel ────► companion daemon  (loopback, per-install       │
+│  Companion extension ──► companion daemon  (loopback, per-install     │
 │        │  HTTP + SSE     secret)                                      │
 │        │                 ├── google adapter ──► Docs API              │
-│        │                 ├── mirror store                             │
+│        │                 ├── mirror store + refresh poller            │
 │        │                 ├── agent core  (no Google imports)          │
 │        │                 ├── audit log                                │
-│        │                 └── task queue                               │
+│        │                 ├── session manager                          │
+│        │                 └── HTTP + SSE                               │
 │        │                          ▲                                   │
 │        │                          │ stdio MCP shim                    │
 │  CLI agents ──────────────────────┘                                   │
@@ -208,18 +231,19 @@ the credentials, the mirror, the permission modes, and the audit log.
 already specifies the parts this companion shares with any Google-Docs-backed
 local tool: the document bundle layout and its per-file schema versions, the
 review anchor model (`snapshotHash`, `tabId`, structural path, UTF-16 range,
-`attached | remapped | orphaned`), the manual content refresh model with no
-background poller, the local HTTP and server-sent-events (SSE) route list, the MCP
-resource URIs and tool names, and the `CredentialProvider` boundary backed by
-gcloud Application Default Credentials (ADC).
+`attached | remapped | orphaned`), the local HTTP and server-sent-events (SSE)
+route list, the MCP resource URIs and tool names, and the `CredentialProvider`
+boundary backed by gcloud Application Default Credentials (ADC).
 
 This design adopts those and specifies only the delta:
 
 *   the three permission modes and their grant model;
 *   the constrained operation model and the write path;
+*   continuous refresh — the prior architecture specifies manual refresh only;
+*   agent session spawning and connecting;
 *   native suggestions as the suggestion-mode mechanism;
 *   the local audit log and agent attribution;
-*   the mirror staleness signal;
+*   the mirror refresh signal;
 *   the companion-only persisted files (`agents.json`, `audit.ndjson`,
     `install.json`), which the prior document does not define.
 
@@ -231,11 +255,12 @@ for the companion-only files.
 ### Components
 
 1.  **Companion daemon.** A loopback Node process that holds the Google
-    credentials, serves the UI, hosts the agent application service, and enforces
-    the permission modes. It binds to `127.0.0.1`, validates `Host` and `Origin`,
-    and protects mutating routes with a per-install secret. Its one-port Fastify
-    and Vite shell replicates the parked editor's setup rather than importing it,
-    so the two products stay uncoupled.
+    credentials, serves the UI, hosts the agent application service and the
+    session manager, runs the refresh poller, and enforces the permission modes.
+    It binds to `127.0.0.1`, validates `Host` and `Origin`, and protects mutating
+    routes with a per-install secret. Its one-port Fastify and Vite shell
+    replicates the parked editor's setup rather than importing it, so the two
+    products stay uncoupled.
 2.  **Mirror store.** An app-managed directory holding the raw Google document
     response, the private local threads, the agent registry, and the audit log.
     The mirror store validates writes, writes them to a temporary file, and
@@ -243,7 +268,7 @@ for the companion-only files.
 3.  **Google adapter.** The Docs client (`documents.get`,
     `documents.batchUpdate`) and the converters between Google structures and the
     companion's reference model.
-4.  **Agent core.** Agents, handles, grants, tasks, and audit events. It has no
+4.  **Agent core.** Agents, handles, grants, modes, and audit events. It has no
     Google imports and reaches the document only through the document-host
     interface. The core invariant covers imports, not vocabulary: the reference
     and operation model is intentionally Google-shaped for now. The interface
@@ -252,13 +277,31 @@ for the companion-only files.
 5.  **Agent transport.** A stdio MCP shim, launched by the agent, that
     authenticates to the daemon and exposes the resources and tools. The daemon
     owns the application service; the shim is only a transport. Work reaches an
-    agent through a task queue the agent drains, because a stdio MCP server
-    answers calls rather than pushing them.
-6.  **Companion panel.** The engineer's UI: the paired document, connected agents
-    and handles, each agent's mode, agent activity, the task queue, private
-    threads, and pause or disconnect. It does not render the document; Google
-    does.
-7.  **Audit log.** An append-only NDJSON (newline-delimited JSON) record of every
+    agent as the assignment it was spawned with, or in the agent's own surface
+    for a connected session; a stdio MCP server answers calls rather than pushing
+    them, so the companion does not queue work.
+6.  **Companion panel.** The engineer's UI: the paired document, agent sessions
+    and handles, each session's mode and status, spawn and stop controls, agent
+    activity, private threads, and pause or disconnect. It does not render the
+    document; Google does. It confirms destructive actions with native
+    `<dialog>`, announces updates through one polite and one assertive live
+    region (manual-dismiss toasts for non-critical confirmations), follows the
+    system color scheme through `color-scheme` and `light-dark()`, adapts to the
+    side panel's width with container queries, and meets WCAG 2.2 AA
+    keyboard-first.
+7.  **Companion extension.** A Manifest V3 Chrome side panel that bundles the
+    panel UI and talks to the daemon over authenticated loopback HTTP and SSE. It
+    opens on action click, reads the active Doc URL with the `tabs` permission,
+    owns the daemon connection while open (the service worker stays thin), and
+    stores paired state in `chrome.storage`. The localhost page remains for
+    development and diagnostics.
+8.  **Session manager.** Spawns agent sessions — ACP where the agent supports it
+    (the daemon attaches the MCP shim, model, and mode per session), otherwise a
+    configured command with the shim wired and the handle in the environment —
+    connects running sessions that launch the shim themselves, and tracks
+    lifecycle: starting, online, paused, offline. It lives in the daemon; the
+    extension and panel only call its routes.
+9.  **Audit log.** An append-only NDJSON (newline-delimited JSON) record of every
     agent action: handle, mode in effect, operation, target reference, outcome,
     and timestamp. This is the only place agent-level attribution exists, because
     Google records the engineer.
@@ -267,12 +310,12 @@ for the companion-only files.
 
 ```text
 <app-data>/ldocs-companion/
-├── install.json                       # per-install secret, daemon port
+├── install.json                       # per-install secret, daemon port, paired extension
 └── documents/<documentId>/
     ├── manifest.json                  # schema version, title, URL, revision, refreshedAt
     ├── content/google-document.json   # latest documents.get(includeTabsContent=true)
     ├── comments/local-threads.json    # private threads, never sent to Google
-    ├── agents.json                    # registered agents, handles, modes
+    ├── agents.json                    # registered agents, handles, modes, sources
     └── audit.ndjson                   # one record per agent action, rotated at a size bound
 ```
 
@@ -293,9 +336,17 @@ After a refresh, the mirror store re-anchors a reference by quoted text plus
 surrounding context and marks it `orphaned` when the match is absent or ambiguous.
 The same algorithm serves comment anchors and edit targets.
 
-**Staleness.** `manifest.json` carries `refreshedAt`. The daemon surfaces it in
-the panel and on every MCP read, so an agent always knows how old the mirror is.
-There is no background poller. Content refresh is an engineer action in the panel.
+**Refresh.** A background poller in the daemon keeps the mirror current. Every
+15 seconds (configurable) it reads only the document's revision — one small
+fields-limited call; when the revision moved it fetches the full document,
+rebuilds the reference index, re-anchors thread anchors, writes `manifest.json`,
+and emits the `mirror-refresh` event. On quota errors it backs off; when
+credentials fail it pauses and the daemon marks agents offline. The per-document
+mutex serializes refresh against writes, so a refresh cannot race a write's
+re-anchor step. Reads still never wait on Google; every read and the panel report
+`refreshedAt`, now typically seconds old. Google has no content webhook for Docs
+and Drive's push notifications need a publicly reachable endpoint, so continuous
+refresh is polling by necessity.
 
 ### Permission modes
 
@@ -317,15 +368,12 @@ rejection rather than a raw API error.
 
 ### Request flows
 
-**Task.** The engineer queues a task for a connected agent in the panel. The
-daemon writes it to the per-document task queue. The agent drains the queue
-through the `list_tasks` tool (or a blocking `next_task`) and acknowledges each
-task when it starts work. There is no comment-triggered routing and no Google
-poller.
-
-Tasking is the one subsystem that does not close a gap in The Problem. It is in v1
-because the panel is where the engineer assigns work to an agent, and it is a
-queue the agent drains.
+**Assignment.** The engineer gives an agent work in one of two ways: spawning a
+session whose prompt carries the assignment, or directing a connected session in
+the agent's own surface. The companion does not queue work in v1 — no backlog and
+no acknowledgement protocol; the activity feed records what agents did, not what
+they were asked to do. Google-comment routing is out of scope. A bounded pull
+handoff (`next_task`) is a Future Improvement if headless agents ever need one.
 
 **Read.** The agent reads through MCP resources: the document, its tabs, a tab's
 content, the outline, and the private threads. Each read carries the mirror's
@@ -346,7 +394,7 @@ content, the outline, and the private threads. Each read carries the mirror's
     includes a comment or suggestion request, and accepts `NO_UPDATES_REQUESTED`
     for a pure edit. For a SUGGEST batch it also requires a non-empty
     `createdSuggestionIds`. If content commits but the comment or suggestion does
-    not, the task fails and the daemon records the partial state in the audit log.
+    not, the write fails and the daemon records the partial state in the audit log.
 6.  For a structural author-mode edit (tab or named-range creation), the daemon
     re-reads the affected range and verifies the result. For a plain text edit it
     trusts `requiredRevisionId` and the response, and does not re-read.
@@ -375,11 +423,35 @@ shows a reduction worth protecting.
 
 ### Transport
 
-The first release ships the daemon and a localhost UI page. The Chrome extension
-side panel is a thin shell added next: it opens the localhost UI in the side panel
-and passes the active Doc URL. It talks to the daemon over authenticated loopback
-HTTP, so no native-messaging host is required. This reverses the earlier
-recommendation of native messaging first; the reasoning is in Alternatives.
+The Chrome extension side panel is the engineer's surface, shipped alongside the
+daemon. It bundles the panel UI (it is not an iframe of the localhost page) and
+talks to the daemon over authenticated loopback HTTP and SSE, so no
+native-messaging host is required. The localhost page remains as the development
+and diagnostics surface. This reverses the earlier recommendation of native
+messaging first; the reasoning is in Alternatives.
+
+The extension is Manifest V3 and pins these behaviors:
+
+*   **Open trigger.** `chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick:
+    true })` (with no `default_popup`), and the panel scoped to Docs tabs through
+    `chrome.sidePanel.setOptions`. A side-panel declaration alone is not
+    openable.
+*   **Active document.** The panel reads the active tab's URL with the `tabs`
+    permission — `activeTab` does not grant access from a side-panel interaction —
+    and tracks tab switches with `chrome.tabs.onActivated` and
+    `chrome.tabs.onUpdated`. Host permissions stay scoped to
+    `https://docs.google.com/*` and the loopback origin.
+*   **Connection and state.** The side panel document owns the daemon connection
+    while it is open; the service worker stays thin (open the panel, relay tab
+    events). Anything that must survive a service-worker restart lives in
+    `chrome.storage`; timers use `chrome.alarms`.
+*   **Pairing.** The extension pairs once through `POST /api/v1/extension/pair`;
+    the daemon accepts only an extension origin and records the first paired
+    extension ID. The secret is stored in `chrome.storage`; the daemon validates
+    `Origin` on every request and never enables permissive CORS. The residual
+    trust is the documented shared-user boundary.
+*   **Distribution.** Open question: Chrome Web Store (with permission review) or
+    enterprise policy install.
 
 ### Repository layout
 
@@ -391,14 +463,15 @@ ldocs/
 ├── src/                     # parked own-format editor (unchanged)
 ├── companion/
 │   ├── package.json
-│   ├── index.html           # panel entry; Vite root is companion/
+│   ├── index.html           # diagnostics page entry; Vite root is companion/
+│   ├── extension/           # MV3 side panel: manifest, service worker, panel build
 │   ├── src/
-│   │   ├── core/            # agents, modes, tasks, audit (no Google imports)
+│   │   ├── core/            # agents, modes, audit (no Google imports)
 │   │   ├── google/          # Docs client and converters
 │   │   ├── mirror/          # bundle store, reference index, anchors
-│   │   ├── daemon/          # loopback HTTP and SSE, task queue
+│   │   ├── daemon/          # loopback HTTP and SSE, refresh poller, session manager
 │   │   ├── mcp/             # stdio MCP shim
-│   │   └── ui/              # companion panel (React)
+│   │   └── ui/              # panel UI (React; shared by the extension and the page)
 │   └── tests/
 └── pnpm-workspace.yaml      # adds companion as a workspace member
 ```
@@ -530,7 +603,7 @@ them.
 
 ```ts
 // install.json
-type Install = { schemaVersion: 1; secret: string; port: number };
+type Install = { schemaVersion: 1; secret: string; port: number; pairedExtensionId?: string };
 
 // documents/<id>/manifest.json
 type Manifest = {
@@ -549,8 +622,9 @@ type AgentRegistry = {
     id: string;
     handle: string;          // case-insensitive, unique
     displayName: string;
-    status: "online" | "offline";
+    status: "starting" | "online" | "paused" | "offline";
     mode: "reviewer" | "suggestion" | "author";
+    source: "spawned" | "connected";
   }[];
 };
 
@@ -573,9 +647,11 @@ The audit log rotates when it reaches `auditMaxBytes` (default 10485760, 10 MiB)
 
 An agent is identified by its `agentId` plus the per-install secret; there is no
 separate session token. The shim registers its handle on first connect (the handle
-comes from the `LDOCS_COMPANION_AGENT` environment variable). The engineer
-approves the agent and sets its mode in the panel. `agentId` is assigned by the
-daemon and stored by the shim beside its configuration.
+comes from the `LDOCS_COMPANION_AGENT` environment variable; a spawned session
+gets it set by the session manager). The engineer approves the agent and sets its
+mode in the panel — a spawned session is approved by the act of spawning, which
+picks the mode. `agentId` is assigned by the daemon and stored by the shim beside
+its configuration.
 
 ### HTTP routes
 
@@ -586,10 +662,16 @@ companion adds:
 | Method | Path | Auth | Request | Response |
 | --- | --- | --- | --- | --- |
 | `GET` | `/api/v1/agents` | secret | — | `AgentRegistry["agents"]` |
+| `POST` | `/api/v1/agents/spawn` | secret | `{ template, mode, cwd? }` | `Agent` |
 | `POST` | `/api/v1/agents/:agentId/mode` | secret | `{ mode: Mode }` | `{ agentId, mode }` |
 | `POST` | `/api/v1/agents/:agentId/pause` | secret | — | `{ agentId, status }` |
-| `GET` | `/api/v1/documents/:id/tasks` | secret | — | `Task[]` |
-| `POST` | `/api/v1/documents/:id/tasks` | secret | `{ agentId, prompt }` | `Task` |
+| `POST` | `/api/v1/agents/:agentId/stop` | secret | — | `{ agentId, status }` |
+| `POST` | `/api/v1/extension/pair` | origin | — | `{ secret }` |
+
+`POST /api/v1/extension/pair` is the one route that does not require the secret:
+the daemon accepts it only when the request's `Origin` is an extension origin and
+no other extension has paired; it records the paired extension ID. The residual
+trust is the documented shared-user boundary.
 
 All return `400` on a schema violation, `401` without the secret, and `409` on a
 stale-revision conflict.
@@ -603,9 +685,6 @@ carries `refreshedAt`.
 
 | Tool | Input | Result |
 | --- | --- | --- |
-| `list_tasks` | — | `Task[]` |
-| `next_task` | — | `Task \| null` (blocks until one is queued) |
-| `ack_task` | `{ taskId }` | `{ taskId, state }` |
 | `create_private_comment` | `{ anchor?: Reference, body }` | `{ threadId }` |
 | `reply_to_thread` | `{ threadId, body }` | `{ threadId, messageId }` |
 | `resolve_thread` | `{ threadId }` | `{ threadId, state }` |
@@ -613,9 +692,7 @@ carries `refreshedAt`.
 | `apply_edit` | `{ operation: Operation }` | `ApplyResult` (writeMode EDIT) |
 
 A tool call the agent's mode refuses returns `{ error: "mode-refused", mode, action }`.
-`threadId` identifies a private local thread. `Task` is
-`{ id, agentId, prompt, state }` with `state` in
-`"queued" | "started" | "done" | "failed"`.
+`threadId` identifies a private local thread.
 
 ## Alternatives Considered
 
@@ -677,12 +754,12 @@ transport.
 *   **Cons**: Native-messaging registration is per-OS install friction on the
     critical path, and the panel cannot be built or tested before the daemon
     exists.
-*   **Reason for Rejection**: The daemon and a localhost page carry the whole
-    product. The extension is a shell that is cheaper to add once the core works,
-    and authenticated loopback HTTP removes the need for a native host. This
+*   **Reason for Rejection**: The daemon carries the whole product. The
+    extension is a client that is cheaper to add once the core works, and
+    authenticated loopback HTTP removes the need for a native host. This
     reverses the earlier interview recommendation of "native messaging now",
-    because that recommendation assumed the extension was the product rather than
-    a shell over a daemon that must exist first.
+    because that recommendation assumed the extension was the product rather
+    than a client of a daemon that must exist first.
 
 ### Alternative F: Reuse `bin/gdocs-mcp` as the Google and MCP layer
 
@@ -738,11 +815,34 @@ Build on Plannotator's local review server and UI instead of a new companion.
     boundary; the file mode is `0600`. Encryption at rest is not provided.
 *   **Redaction**: logs omit tokens, document bodies, and private thread text by
     default.
+*   **Panel security**: the panel ships an enforced CSP (script nonces or hashes
+    with `'strict-dynamic'`, `object-src 'none'`, `base-uri 'none'`,
+    `frame-ancestors 'none'`, `require-trusted-types-for 'script'`) plus
+    `X-Content-Type-Options: nosniff`,
+    `Referrer-Policy: strict-origin-when-cross-origin`, and a `Permissions-Policy`
+    that disables unused features.
+*   **Agent-authored text is untrusted**: thread text and activity entries are
+    rendered as text or sanitized (the Sanitizer API, with a conditionally loaded
+    DOMPurify fallback); raw agent output never reaches `innerHTML`.
+
+### Web platform
+
+*   The panel is keyboard-operable and meets WCAG 2.2 AA: semantic landmarks and
+    headings, native controls with accessible names, visible focus, targets of at
+    least 24 CSS pixels, and no color-only status.
+*   Destructive actions confirm with native `<dialog>`; updates are announced
+    through one polite and one assertive live region; non-critical confirmations
+    use manual-dismiss toasts.
+*   Theming follows the system through `color-scheme` and `light-dark()`; layout
+    adapts to the side panel's width with container queries; forms use native
+    constraints and validate after interaction (`:user-invalid`).
 
 ### Performance and latency
 
 *   The daemon serves reads from the local mirror, so a read does not wait on
     Google. Each read reports the mirror's `refreshedAt`.
+*   The refresh poller costs one fields-limited read per document per interval;
+    a full fetch happens only when the revision moved.
 *   Writes are serialized per document by a mutex; latency is the Google round
     trip plus, for structural edits only, one verification read.
 
@@ -759,15 +859,16 @@ Build on Plannotator's local review server and UI instead of a new companion.
 | Risk | Mitigation |
 | --- | --- |
 | Agent escalates its own mode | Documented trust boundary: engineer and agents share an OS user, and the mode route is protected by the same agent-readable secret. The residual risk is accepted, not sandboxed. |
-| Stale mirror misleads the agent | `refreshedAt` on every read and in the panel. Content refresh is an engineer action in the panel. |
+| Refresh poller fails or lags | Exponential backoff on errors; the panel shows `refreshedAt`; writes still revision-check. |
 | Anchor becomes ambiguous after a refresh | Re-anchor by quoted text plus context; mark `orphaned` and surface it in the panel rather than attaching to a similar passage. |
-| Google rate limits or quota exhaustion | Exponential backoff on the Docs client; surface the error and fail the task rather than retrying unbounded. |
-| Partial `batchUpdate` failure (content commits, suggestion does not) | Treat as failure: check `commentUpdateState` and `suggestionResponses`, record the partial state, and do not resolve the task. |
+| Google rate limits or quota exhaustion | Exponential backoff on the Docs client and the poller; surface the error rather than retrying unbounded. |
+| Partial `batchUpdate` failure (content commits, suggestion does not) | Treat as failure: check `commentUpdateState` and `suggestionResponses`, record the partial state, and do not report success. |
 | Credential expires mid-session | Refresh through `CredentialProvider`; on failure, mark agents offline and stop accepting writes. |
 | Mirror corruption | Validate on load; stop at the last valid record; rebuild Google-derived data by re-pairing, and never discard private threads (export them first). |
 | Large document exceeds the agent's context | Reads are slices addressed by reference; the agent requests only what it needs. |
 | Audit log grows without bound | Rotate `audit.ndjson` at `auditMaxBytes` (default 10 MiB). |
 | Refresh races a write | The per-document mutex serializes writes and refreshes. |
+| Agent-authored text runs in the engineer's browser | Rendered as text or sanitized; enforced CSP and Trusted Types. |
 
 ## Additional Resources
 
@@ -782,6 +883,8 @@ Build on Plannotator's local review server and UI instead of a new companion.
     visibility, a Google provider, an atomic store, and conflict-safe sync.
 *   `goals/ldocs/` — the goals folder for the parked own-format editor, which
     lives at `/Users/andrei.matei/projects/ldocs/`.
+*   `companion/docs/designs/review/web_platform_review_report.md` — the web
+    platform and Chrome extension review this revision responds to.
 *   `bin/gdocs-mcp/` — the current pull and push MCP stack, used as the comparison
     baseline and as a structural reference for `auth.ts`.
 *   `apix-skills/skills/google-docs/` and `apix-skills/skills/doc-workspace/` —
@@ -800,7 +903,8 @@ Build on Plannotator's local review server and UI instead of a new companion.
     `InsertCommentRequest` path is worth evaluating.
 *   **A local document host.** Implement `DocumentHost` against a local editor to
     enable the offline replica without changing the agent core.
-*   **Chrome side panel.** Replace the localhost page with the extension shell.
+*   **Bounded pull handoff.** A `next_task`-style tool for headless agents, only
+    if a real need for queued work appears.
 *   **Semantic search over the mirror.** If the comparison shows the agent needs to
     search inside a large document rather than navigate its structure, add
     similarity search over the mirrored content.
@@ -811,7 +915,9 @@ Build on Plannotator's local review server and UI instead of a new companion.
 
 ## Detailed Implementation Plan
 
-Three vertical slices, each testable before the next starts.
+Four vertical slices, each testable before the next starts. The plan is
+indicative; the authoritative task breakdown is written per slice when
+implementation starts.
 
 **Path base.** Items 1–13 mix the repository root and `companion/` explicitly.
 Every path from item 14 onward is relative to `companion/`.
@@ -932,8 +1038,8 @@ comment that the panel displays.
 30. `companion/src/daemon/routes/threads.ts` (Create) — create a private thread,
     reply, resolve, reopen.
 31. `companion/src/daemon/routes/events.ts` (Create) — the SSE stream. Event
-    types and payloads: `comment` → `{ threadId }`; `task` → `{ taskId, state }`;
-    `agent` → `{ agentId, status, mode }`; `mirror-refresh` → `{ refreshedAt }`.
+    types and payloads: `comment` → `{ threadId }`; `agent` →
+    `{ agentId, status, mode }`; `mirror-refresh` → `{ refreshedAt }`.
 32. `companion/src/daemon/main.ts` (Create) — entry point: read config, build the
     server, listen, write `install.json` for the MCP shim.
 
@@ -943,20 +1049,21 @@ comment that the panel displays.
     the shim.
 34. `companion/src/mcp/server.ts` (Create) — the Slice 1 tools only:
     `create_private_comment`, `reply_to_thread`, `resolve_thread`, and the read
-    resources. `list_tasks`, `next_task`, `ack_task`, `propose_edit`, and
-    `apply_edit` are added in Slice 2.
+    resources. `propose_edit` and `apply_edit` are added in Slice 2.
 35. `companion/src/mcp/main.ts` (Create) — stdio entry point that reads
     `install.json` and runs the shim.
 
 #### Panel
 
-36. `companion/index.html` (Create) — panel entry document at the Vite root.
+36. `companion/index.html` (Create) — diagnostics page entry document at the Vite
+    root.
 37. `companion/src/ui/main.tsx` (Create) — React mount.
 38. `companion/src/ui/api.ts` (Create) — the daemon HTTP client and the SSE
     subscription. Methods: `pair(url)`, `getManifest()`, `getTabs()`, `getTab(id)`,
-    `refreshContent()`, `listAgents()`, `setMode(agentId, mode)`, `pause(agentId)`,
-    `listThreads()`, `createThread(input)`, `reply(threadId, body)`,
-    `resolve(threadId)`, `subscribe(handlers)`.
+    `refreshContent()`, `listAgents()`, `spawn(template, mode)`,
+    `setMode(agentId, mode)`, `pause(agentId)`, `stop(agentId)`, `listThreads()`,
+    `createThread(input)`, `reply(threadId, body)`, `resolve(threadId)`,
+    `subscribe(handlers)`.
 39. `companion/src/ui/App.tsx` (Create) — panel shell. Props: `{ api: CompanionApi }`.
 40. `companion/src/ui/components/AgentList.tsx` (Create) — props
     `{ agents: Agent[]; onPause: (id: string) => void }`.
@@ -1004,20 +1111,21 @@ proxy for the gate is `write-queue.test.ts`.
 
 54. `companion/src/core/operations.ts` (Modify) — add the validation rules from
     Interfaces § Operations.
-55. `companion/src/core/tasks.ts` (Create) — the `Task` type, its states, and the
-    queue the agent drains.
+55. `companion/src/daemon/session-manager.ts` (Create) — spawn (ACP or command +
+    env), connect, and lifecycle for agent sessions; spawn templates from
+    config.
 56. `companion/src/daemon/write-queue.ts` (Create) — the per-document mutex, the
     mode check, the revision fetch and re-anchor, the request build, and the
     success criteria from Request flows § Write.
-57. `companion/src/daemon/routes/tasks.ts` (Create) — queue a task, list tasks and
-    their state.
-58. `companion/src/mcp/server.ts` (Modify) — add `list_tasks`, `next_task`,
-    `ack_task`, `propose_edit`, and `apply_edit`.
-59. `companion/src/ui/components/TaskQueue.tsx` (Create) — props
-    `{ tasks: Task[]; onQueue: (agentId: string, prompt: string) => void }`.
+57. `companion/src/daemon/routes/agents.ts` (Modify) — add spawn and stop routes.
+58. `companion/src/mcp/server.ts` (Modify) — add `propose_edit` and
+    `apply_edit`.
+59. `companion/src/ui/components/SpawnControl.tsx` (Create) — props
+    `{ templates: string[]; onSpawn: (template: string, mode: Mode) => void }`.
 60. `companion/tests/daemon/write-queue.test.ts` (Create) — mode refusal, stale
     revision, partial failure, the structural-edit re-read, and audit records.
-61. `companion/tests/core/tasks.test.ts` (Create) — task queueing and draining.
+61. `companion/tests/daemon/session-manager.test.ts` (Create) — spawn, connect,
+    and lifecycle.
 62. `companion/tests/live/suggestion.spec.ts` (Create, opt-in) — against a
     disposable Doc, asserts a `writeMode: SUGGEST` edit appears as a suggestion
     and cannot be committed. Requires credentials; excluded from the default
@@ -1036,6 +1144,26 @@ Slice gate: the panel shows live agent activity and the mirror's staleness.
 66. `companion/tests/e2e/panel.spec.ts` (Create) — activity feed and staleness
     indicator.
 
+### Slice 4 — Continuous refresh and the companion extension
+
+Slice gate: the mirror tracks Google edits without an engineer action, and the
+extension pairs, opens on a Docs tab, and spawns a session.
+
+67. `companion/src/daemon/refresh-poller.ts` (Create) — revision check per
+    document (default every 15 seconds, `LDOCS_COMPANION_REFRESH_SECONDS`),
+    full fetch on change, backoff, mutex with writes.
+68. `companion/tests/daemon/refresh-poller.test.ts` (Create) — revision moved,
+    revision stable, backoff, mutex.
+69. `companion/extension/manifest.json` and `companion/extension/service-worker.ts`
+    (Create) — MV3; `sidePanel`, `tabs`, `storage`, `alarms`; host permissions
+    for `https://docs.google.com/*` and the loopback origin; action-click open;
+    thin tab relay.
+70. `companion/extension/panel/` (Create) — bundles the panel UI; pairing
+    (`chrome.storage`), the SSE connection, and spawn/stop controls.
+71. `companion/tests/e2e/extension.spec.ts` (Create) — loads the unpacked
+    extension in Chromium, pairs it, opens the panel on a fixture Docs tab, and
+    spawns a fake template.
+
 ### Verification Plan
 
 *   **Compilation/Build**: `pnpm --filter ldocs-companion build`.
@@ -1046,6 +1174,8 @@ Slice gate: the panel shows live agent activity and the mirror's staleness.
 *   **E2E/Integration**: `pnpm --filter ldocs-companion test:e2e`, which starts a
     daemon through `tests/e2e/fixtures.ts` on an OS-assigned loopback port with the
     fake host and drives the panel in Chromium.
+*   **Extension E2E**: loads the unpacked extension in Chromium
+    (`--load-extension`), pairs it, and drives the side panel.
 *   **Root gate**: `pnpm verify` at the repository root, so the editor's gate still
     passes after the workspace change and the modified `boundaries.test.ts`.
 *   **Opt-in live test**: `companion/tests/live/suggestion.spec.ts` against a
