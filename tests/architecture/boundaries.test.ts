@@ -43,14 +43,10 @@ describe('repository boundaries', () => {
     expect(files).toEqual([]);
   });
 
-  it('remains a single-package repository', () => {
-    const packageJson = JSON.parse(
-      readFileSync(resolve(projectRoot, 'package.json'), 'utf8'),
-    ) as Record<string, unknown>;
+  it('declares companion as the sole workspace member', () => {
     const pnpmWorkspace = readFileSync(resolve(projectRoot, 'pnpm-workspace.yaml'), 'utf8');
-
-    expect(packageJson).not.toHaveProperty('workspaces');
-    expect(pnpmWorkspace).not.toMatch(/^\s*packages:/m);
+    expect(pnpmWorkspace).toMatch(/^\s*packages:\s*$/m);
+    expect(pnpmWorkspace).toMatch(/^\s*-\s*["']?companion["']?\s*$/m);
   });
 
   it('rejects Node built-ins from client modules', async () => {

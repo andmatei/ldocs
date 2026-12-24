@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "ldocs Companion",
+  "version": "0.1.0",
+  "description": "Connect local coding agents to Google Docs with private staging, anchored comments, and tracked suggestions.",
+  "permissions": ["sidePanel", "tabs", "storage"],
+  "host_permissions": ["https://docs.google.com/*", "http://127.0.0.1/*"],
+  "action": {},
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  }
+}
