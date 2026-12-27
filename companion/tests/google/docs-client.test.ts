@@ -195,4 +195,14 @@ describe('GoogleDocsClient', () => {
     const all = await c4.listDriveComments('doc1');
     expect(all.map((x) => x.id)).toEqual(['c1', 'c2']);
   });
+
+  it('asks Drive who wrote each comment and reply', async () => {
+    let fields = '';
+    const client = new GoogleDocsClient(fakeProvider(), async (input) => {
+      fields = new URL(String(input)).searchParams.get('fields') ?? '';
+      return new Response(JSON.stringify({ comments: [] }), { status: 200 });
+    });
+    await client.listDriveComments('doc1');
+    expect(fields.match(/author\(me\)/g)).toHaveLength(2);
+  });
 });

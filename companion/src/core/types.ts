@@ -115,6 +115,7 @@ export interface AnchorResolution {
 
 export interface SessionSummary {
   documentId: string;
+  scope: 'private' | 'public';
   agentId: string;
   handle: string;
   harness: AgentHarness;

@@ -1,9 +1,7 @@
-import { reanchorQuote } from '../core/anchors.js';
 import { extractDocModel } from '../core/doc-core.js';
-import { checkIdentityMode } from '../core/policy.js';
 import type { AgentIdentity, DocModel, OpenComment } from '../core/types.js';
 import type { DriveCommentSummary, GoogleDocsClient } from '../google/docs-client.js';
-import type { SessionManager } from './session-manager.js';
+import { untrusted, type SessionManager } from './session-manager.js';
 import type { CompanionStore } from './store.js';
 
 export interface CommentWatcherDeps {
@@ -11,7 +9,22 @@ export interface CommentWatcherDeps {
   store: CompanionStore;
   sessions: SessionManager;
   intervalMs?: number;
-  onEvent?: (event: { docId: string; commentId: string; handle: string; state: string }) => void;
+  onEvent?: (event: MentionEvent) => void;
+}
+
+export interface MentionEvent {
+  docId: string;
+  commentId: string;
+  handle: string;
+  state: 'working' | 'done' | 'failed';
+  error?: string;
+}
+
+/** Local tools proven to run without any tools; others may only do private reviews. */
+const MENTION_SAFE_HARNESSES = new Set(['opencode']);
+
+function canAnswerMentions(identity: AgentIdentity): boolean {
+  return MENTION_SAFE_HARNESSES.has(identity.harness);
 }
 
 function escapeRegExp(s: string): string {
@@ -31,24 +44,33 @@ function findMentionedIdentity(
   // Match longest handle first so @opencode-2 beats @opencode.
   const ordered = [...identities].sort((a, b) => b.handle.length - a.handle.length);
   for (const id of ordered) {
-    const re = new RegExp(`(^|\\s)@${escapeRegExp(id.handle)}(?=$|[^A-Za-z0-9._-])`, 'i');
+    const re = new RegExp(
+      `(^|\\s)@${escapeRegExp(id.handle)}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`,
+      'i',
+    );
     if (re.test(text)) return id;
   }
   return undefined;
 }
 
-function latestDrivePost(comment: DriveCommentSummary): { postKey: string; text: string } {
+function latestDrivePost(comment: DriveCommentSummary): {
+  postKey: string;
+  text: string;
+  mine: boolean;
+} {
   const replies = comment.replies ?? [];
   if (replies.length > 0) {
     const last = replies[replies.length - 1]!;
     return {
       postKey: `${comment.id}:${last.id ?? replies.length}:${last.modifiedTime ?? ''}`,
       text: last.content ?? '',
+      mine: last.author?.me === true,
     };
   }
   return {
     postKey: `${comment.id}:head:${comment.modifiedTime ?? ''}`,
     text: comment.content ?? '',
+    mine: comment.author?.me === true,
   };
 }
 
@@ -57,7 +79,7 @@ export class CommentWatcher {
   private readonly store: CompanionStore;
   private readonly sessions: SessionManager;
   private readonly intervalMs: number;
-  private readonly onEvent?: CommentWatcherDeps['onEvent'];
+  onEvent?: CommentWatcherDeps['onEvent'];
   private readonly timers = new Map<string, ReturnType<typeof setInterval>>();
   private readonly modifiedAfterByDoc = new Map<string, string>();
   private readonly inFlight = new Set<string>();
@@ -110,12 +132,17 @@ export class CommentWatcher {
 
       const since = this.modifiedAfterByDoc.get(docId);
       const driveComments = await this.docs.listDriveComments(docId, since);
+      const postedByCompanion = new Set(
+        (await this.store.listProposals(docId)).flatMap((p) => p.remoteIds ?? []),
+      );
       const candidates: Array<{ commentId: string; postKey: string; identity: AgentIdentity }> = [];
 
       for (const c of driveComments) {
         if (c.resolved) continue;
         const latest = latestDrivePost(c);
-        if (!latest.text || this.handledKeys.has(latest.postKey)) continue;
+        // Agents reply as the user, so only the user may call them.
+        if (!latest.mine || !latest.text || this.handledKeys.has(latest.postKey)) continue;
+        if (!c.replies?.length && postedByCompanion.has(c.id)) continue;
         if (isBotOwnedReply(latest.text, handles)) continue;
         const mentioned = findMentionedIdentity(latest.text, identities);
         if (mentioned) {
@@ -150,6 +177,13 @@ export class CommentWatcher {
     identity: AgentIdentity,
   ): Promise<void> {
     const prefix = `[${identity.handle}] `;
+    if (!canAnswerMentions(identity)) {
+      await this.docs.addCommentReply(docId, {
+        commentId: thread.commentId,
+        content: `⚠️ ${prefix}Cannot answer comments. Ask it from the companion panel.`,
+      });
+      return;
+    }
     let ackPostId: string | null = null;
 
     this.onEvent?.({
@@ -178,29 +212,20 @@ export class CommentWatcher {
           )
         : undefined;
 
-      // Extract surrounding 32-char context so duplicate quotes re-anchor cleanly.
-      let contextBefore: string | undefined;
-      let contextAfter: string | undefined;
       const trimmedQuote = thread.quote.trim();
-      if (surrounding && trimmedQuote) {
-        const idx = surrounding.text.indexOf(trimmedQuote);
-        if (idx !== -1) {
-          contextBefore = surrounding.text.slice(Math.max(0, idx - 32), idx);
-          contextAfter = surrounding.text.slice(
-            idx + trimmedQuote.length,
-            idx + trimmedQuote.length + 32,
-          );
-        }
-      }
-
-      const history = thread.posts.map((p) => `- ${p.by}: ${p.text}`).join('\n');
+      const earlier = thread.posts.slice(0, -1).map((p) => `- ${p.by}: ${p.text}`);
       const threadPrompt = [
-        `Highlighted quote:\n"""\n${thread.quote || '(whole document)'}\n"""`,
-        surrounding ? `Containing paragraph:\n"""\n${surrounding.text}\n"""` : '',
-        `Comment thread:\n${history}`,
-      ]
-        .filter(Boolean)
-        .join('\n\n');
+        untrusted(
+          [
+            `Highlighted quote:\n${thread.quote || '(whole document)'}`,
+            surrounding ? `Containing paragraph:\n${surrounding.text}` : '',
+            earlier.length > 0 ? `Earlier in this thread:\n${earlier.join('\n')}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
+        ),
+        `The user asks: ${thread.posts.at(-1)?.text ?? ''}`,
+      ].join('\n\n');
 
       const out = await this.sessions.runThreadFork(
         model,
@@ -210,37 +235,8 @@ export class CommentWatcher {
         trimmedQuote,
       );
 
-      let note = '';
-      if (out.replace && trimmedQuote) {
-        const modeCheck = checkIdentityMode(identity.mode, 'suggestion');
-        if (modeCheck.allowed) {
-          const freshModel = extractDocModel(await this.docs.getDocument(docId));
-          const loc = reanchorQuote(freshModel, {
-            quote: trimmedQuote,
-            tabId: thread.anchor?.tabId,
-            contextBefore,
-            contextAfter,
-          });
-          if (loc.status === 'exact' || loc.status === 'remapped') {
-            if (loc.overlapsOpaque) {
-              note = ' (Skipped inline suggestion: passage overlaps a chip or open suggestion.)';
-            } else {
-              await this.docs.applySuggestion(docId, {
-                tabId: loc.tabId!,
-                startIndex: loc.startIndex!,
-                endIndex: loc.endIndex!,
-                oldText: loc.matchedText ?? trimmedQuote,
-                newText: out.replace.trim(),
-                requiredRevisionId: freshModel.revisionId,
-              });
-            }
-          } else {
-            note = ` (Skipped inline suggestion: anchor ${loc.status}.)`;
-          }
-        }
-      }
-
-      const finalText = `${prefix}${out.reply}${note}`;
+      const wording = out.replace ? `\n\nSuggested wording: “${out.replace.trim()}”` : '';
+      const finalText = `${prefix}${out.reply}${wording}`;
       if (ackPostId) {
         await this.docs.updateCommentPost(docId, {
           commentId: thread.commentId,
@@ -263,7 +259,7 @@ export class CommentWatcher {
           .updateCommentPost(docId, {
             commentId: thread.commentId,
             postId: ackPostId,
-            content: `⚠️ ${prefix}Failed: ${msg}`,
+            content: `⚠️ ${prefix}Could not answer. See the companion panel for details.`,
           })
           .catch(() => {});
       }
@@ -272,6 +268,7 @@ export class CommentWatcher {
         commentId: thread.commentId,
         handle: identity.handle,
         state: 'failed',
+        error: msg,
       });
     }
   }

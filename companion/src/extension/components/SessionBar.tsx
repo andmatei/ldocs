@@ -104,7 +104,7 @@ export function SessionBar({
       )}
 
       {sessions.map((s) => (
-        <div key={`${s.documentId}:${s.agentId}`} className="row space-between">
+        <div key={`${s.documentId}:${s.agentId}:${s.scope}`} className="row space-between">
           <span className="muted">
             @{s.handle} ({s.harness}) · {s.forkCount} fork(s) · warm until{' '}
             {new Date(s.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}

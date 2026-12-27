@@ -102,6 +102,8 @@ export async function buildBridgeServer(deps: BridgeServerDeps): Promise<Fastify
     }
   };
 
+  deps.watcher.onEvent = (event) => emitEvent('mention', event);
+
   const withDocLock = async <T>(docId: string, fn: () => Promise<T>): Promise<T> => {
     const prev = docLocks.get(docId) ?? Promise.resolve();
     let release!: () => void;

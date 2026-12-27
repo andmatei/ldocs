@@ -23,10 +23,13 @@ export class PartialWriteError extends Error {
 
 export interface DriveCommentSummary {
   id: string;
+  author?: { me?: boolean } | undefined;
   resolved?: boolean | undefined;
   content?: string | undefined;
   modifiedTime?: string | undefined;
-  replies?: Array<{ id?: string; content?: string; modifiedTime?: string }> | undefined;
+  replies?:
+    | Array<{ id?: string; author?: { me?: boolean }; content?: string; modifiedTime?: string }>
+    | undefined;
 }
 
 interface BatchUpdateResponse {
@@ -135,7 +138,7 @@ export class GoogleDocsClient {
         includeDeleted: 'false',
         pageSize: '100',
         fields:
-          'nextPageToken,comments(id,resolved,content,modifiedTime,replies(id,content,modifiedTime))',
+          'nextPageToken,comments(id,author(me),resolved,content,modifiedTime,replies(id,author(me),content,modifiedTime))',
       });
       if (modifiedAfter) params.set('startModifiedTime', modifiedAfter);
       if (pageToken) params.set('pageToken', pageToken);

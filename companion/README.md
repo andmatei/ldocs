@@ -43,6 +43,12 @@ Add the local Docs MCP server to `~/.config/opencode/opencode.json` (also copyab
 
 Any running OpenCode session can then call `doc_list_open`, `doc_get_outline`, `doc_read_section`, `doc_search`, and `doc_stage_proposal` (optional env vars: `LDOCS_COMPANION_AGENT`, `LDOCS_COMPANION_MODE=reviewer|suggestion`).
 
+## What Agents Can Do on Your Laptop
+
+Docs contain text other people wrote, so agents started by the bridge run without tools, in an empty folder. OpenCode has every tool denied. Codex is read-only, with no shell or network. Claude is started with no tools. A **script** agent is your own program and is not limited; it receives the Doc text on stdin.
+
+When **@handle Watcher** is on, only your own comments can call an agent, and it only replies (proposed wording appears in the reply, never as a change to the Doc). For now only OpenCode answers comments.
+
 ## Verification
 
 ```bash

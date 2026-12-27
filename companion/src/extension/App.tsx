@@ -214,6 +214,15 @@ export function App() {
         Array.isArray(data['sessions'])
       ) {
         setSessions(data['sessions'] as SessionSummary[]);
+      } else if (
+        ev.type === 'mention' &&
+        data['docId'] === activeDocIdRef.current &&
+        data['state'] === 'failed'
+      ) {
+        setStatus({
+          text: `@${String(data['handle'])} could not answer a comment: ${String(data['error'])}`,
+          tone: 'error',
+        });
       } else if (ev.type === 'watcher' && data['docId'] === activeDocIdRef.current) {
         setWatcherEnabled(Boolean(data['enabled']));
       }

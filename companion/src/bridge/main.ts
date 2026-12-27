@@ -2,7 +2,7 @@ import { createGcloudAdcProvider } from '../google/auth.js';
 import { GoogleDocsClient } from '../google/docs-client.js';
 import { CommentWatcher } from './comment-watcher.js';
 import { buildBridgeServer } from './server.js';
-import { SessionManager } from './session-manager.js';
+import { createHarnessRunner, prepareAgentFolder, SessionManager } from './session-manager.js';
 import { CompanionStore, defaultDataDir } from './store.js';
 
 async function main() {
@@ -10,7 +10,9 @@ async function main() {
   const store = await CompanionStore.open(defaultDataDir());
   const install = await store.ensureInstall(port);
   const docs = new GoogleDocsClient(createGcloudAdcProvider());
-  const sessions = new SessionManager();
+  const sessions = new SessionManager({
+    runner: createHarnessRunner(await prepareAgentFolder(store.dataDir)),
+  });
   const watcher = new CommentWatcher({ docs, store, sessions });
 
   const app = await buildBridgeServer({
