@@ -1,4 +1,9 @@
 dist/
+companion/dist/
+companion/docs/
+companion/discussion_summary.md
+companion/concepts_brief.md
+.superpowers/
 coverage/
 node_modules/
 playwright-report/

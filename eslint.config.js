@@ -14,6 +14,7 @@ const adapterFiles = ['src/adapters/**/*.{ts,tsx}'];
 export default tseslint.config(
   {
     ignores: [
+      'companion/**',
       'coverage/**',
       'dist/**',
       'node_modules/**',
